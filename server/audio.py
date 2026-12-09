@@ -1,0 +1,94 @@
+"""Audio pipeline and quality guards (pure numpy/scipy/soundfile, no ffmpeg)."""
+import io
+from dataclasses import dataclass
+
+import numpy as np
+import soundfile
+from scipy.signal import resample_poly
+
+TRAINING_RATE = 24000
+CLIP_PEAK = 0.99
+MIN_RMS_DBFS = -40.0
+MIN_DURATION_S = 1.5
+MAX_DURATION_S = 15.0
+MIN_SNR_DB = 15.0
+
+
+@dataclass
+class QualityResult:
+    ok: bool
+    hard_reject: bool
+    reason: str | None
+    warning: str | None
+    peak: float
+    rms_dbfs: float
+    duration_s: float
+    snr_db: float | None
+
+
+def _to_mono(samples: np.ndarray) -> np.ndarray:
+    x = np.asarray(samples, dtype=np.float32)
+    return x.mean(axis=1) if x.ndim == 2 else x
+
+
+def _rms(x: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))) if len(x) else 0.0
+
+
+def _dbfs(linear: float) -> float:
+    return 20.0 * np.log10(linear) if linear > 0 else float("-inf")
+
+
+def _wav_bytes(mono: np.ndarray, rate: int) -> bytes:
+    pcm = (np.clip(mono, -1.0, 1.0) * 32767.0).round().astype(np.int16)
+    buf = io.BytesIO()
+    soundfile.write(buf, pcm, rate, subtype="PCM_16", format="WAV")
+    return buf.getvalue()
+
+
+def convert_clip(samples: np.ndarray, src_rate: int) -> tuple[bytes, bytes]:
+    """Return (training_wav 24 kHz mono, master_wav at src_rate mono), both 16-bit."""
+    mono = _to_mono(samples)
+    training = resample_poly(mono, TRAINING_RATE, src_rate)
+    return _wav_bytes(training, TRAINING_RATE), _wav_bytes(mono, src_rate)
+
+
+def noise_floor_rms(samples: np.ndarray) -> float:
+    """Linear RMS of a silence sample, used to calibrate SNR."""
+    return _rms(_to_mono(samples))
+
+
+def check_quality(
+    samples: np.ndarray, src_rate: int, noise_rms: float | None = None
+) -> QualityResult:
+    mono = _to_mono(samples)
+    peak = float(np.max(np.abs(mono))) if len(mono) else 0.0
+    rms = _rms(mono)
+    rms_dbfs = _dbfs(rms)
+    duration_s = len(mono) / src_rate
+    snr_db = _dbfs(rms / noise_rms) if noise_rms else None
+
+    reason = None
+    if duration_s < MIN_DURATION_S:
+        reason = "Too short - record at least 1.5 seconds."
+    elif duration_s > MAX_DURATION_S:
+        reason = "Too long - keep each clip under 15 seconds."
+    elif peak >= CLIP_PEAK:
+        reason = "Clipping - you were too loud. Move back from the mic and retry."
+    elif rms_dbfs < MIN_RMS_DBFS:
+        reason = "Too quiet - speak louder or move closer to the mic."
+
+    warning = None
+    if reason is None and snr_db is not None and snr_db < MIN_SNR_DB:
+        warning = "Background noise is high - try a quieter spot."
+
+    return QualityResult(
+        ok=reason is None,
+        hard_reject=reason is not None,
+        reason=reason,
+        warning=warning,
+        peak=peak,
+        rms_dbfs=rms_dbfs,
+        duration_s=duration_s,
+        snr_db=snr_db,
+    )

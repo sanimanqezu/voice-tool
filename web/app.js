@@ -1,0 +1,484 @@
+// Voice booth: passphrase gate, noise calibration, teleprompter flow.
+import { Recorder } from './recorder.js';
+import { API_BASE } from './config.js';
+
+const PASS_KEY = 'voice.passphrase';
+const NOISE_KEY = 'voice.noise_rms';
+const SKIP_KEY = 'voice.skip_listen';
+const CAL_MS = 2000;
+
+const $ = (id) => document.getElementById(id);
+const views = {
+  gate: $('view-gate'),
+  calibrate: $('view-calibrate'),
+  booth: $('view-booth'),
+  done: $('view-done'),
+};
+const els = {
+  gateForm: $('gate-form'),
+  gateInput: $('gate-input'),
+  gateError: $('gate-error'),
+  calStart: $('cal-start'),
+  calStatus: $('cal-status'),
+  count: $('count'),
+  prompt: $('prompt'),
+  timer: $('timer'),
+  message: $('message'),
+  actions: $('actions'),
+  menuBtn: $('menu-btn'),
+  menu: $('menu'),
+  skip: $('skip-listen'),
+  menuDownload: $('menu-download'),
+  menuRecal: $('menu-recal'),
+  menuLock: $('menu-lock'),
+  doneDownload: $('done-download'),
+  doneMessage: $('done-message'),
+};
+const meters = Array.from(document.querySelectorAll('.meter'));
+
+// state: idle | recording | review | uploading
+const app = {
+  prompts: [],
+  index: 0,
+  state: 'idle',
+  rec: null,
+  take: null, // { samples, sampleRate }
+  timerId: null,
+  startedAt: 0,
+  noiseRms: null,
+  downloading: false,
+  loaded: false,
+};
+
+class AuthError extends Error {}
+
+// ---------- helpers ----------
+
+function show(name) {
+  for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
+}
+
+function getPass() { return localStorage.getItem(PASS_KEY) || ''; }
+
+function setMessage(text, kind) {
+  for (const el of [els.message, els.doneMessage]) {
+    el.textContent = text || '';
+    el.className = 'notice' + (kind ? ' notice-' + kind : '');
+  }
+}
+
+function promptText(p) {
+  return typeof p === 'string' ? p : (p && (p.text || p.prompt)) || '';
+}
+
+function formatTime(ms) {
+  const s = Math.floor(ms / 1000);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function setMeter(rms, live) {
+  // Speech RMS is small; a square root spreads it across the bar.
+  const level = Math.max(0, Math.min(1, Math.sqrt(rms || 0) * 1.8));
+  for (const m of meters) {
+    m.classList.toggle('is-live', !!live);
+    const fill = m.firstElementChild;
+    if (fill) fill.style.transform = 'scaleX(' + level.toFixed(3) + ')';
+  }
+}
+
+function resetMeter() { setMeter(0, false); }
+
+// ---------- API ----------
+
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers, { 'X-Voice-Passphrase': getPass() });
+  const res = await fetch(API_BASE + path, Object.assign({}, options, { headers }));
+  if (res.status === 401) {
+    localStorage.removeItem(PASS_KEY);
+    showGate('That passphrase did not work. Try again.');
+    throw new AuthError('unauthorized');
+  }
+  return res;
+}
+
+// ---------- gate ----------
+
+function showGate(error) {
+  teardownRecorder();
+  app.loaded = false;
+  closeMenu();
+  show('gate');
+  els.gateError.hidden = !error;
+  els.gateError.textContent = error || '';
+  els.gateInput.value = '';
+  els.gateInput.focus();
+}
+
+els.gateForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const value = els.gateInput.value;
+  if (!value) return;
+  localStorage.setItem(PASS_KEY, value);
+  els.gateError.hidden = true;
+  await boot();
+});
+
+// ---------- boot ----------
+
+async function boot() {
+  if (!getPass()) { showGate(''); return; }
+  try {
+    const [pr, pg] = await Promise.all([api('/api/prompts'), api('/api/progress')]);
+    if (!pr.ok || !pg.ok) throw new Error('status ' + pr.status + '/' + pg.status);
+    const prompts = await pr.json();
+    const progress = await pg.json();
+    app.prompts = prompts.prompts || [];
+    app.index = progress.next_index || 0;
+  } catch (err) {
+    if (err instanceof AuthError) return;
+    show('gate');
+    els.gateError.hidden = false;
+    els.gateError.textContent = 'The booth could not reach the server. Check the connection, then open it again.';
+    els.gateInput.focus();
+    return;
+  }
+  app.loaded = true;
+  const stored = localStorage.getItem(NOISE_KEY);
+  app.noiseRms = stored !== null && stored !== '' && Number.isFinite(Number(stored)) ? Number(stored) : null;
+  els.skip.checked = localStorage.getItem(SKIP_KEY) === '1'; // off by default
+  if (app.noiseRms === null) {
+    showCalibrate();
+  } else {
+    enterBooth();
+  }
+}
+
+// ---------- calibration ----------
+
+function showCalibrate() {
+  show('calibrate');
+  resetMeter();
+  els.calStart.disabled = false;
+  els.calStatus.className = 'notice';
+  els.calStatus.textContent = 'Ready when you are.';
+  els.calStart.focus();
+}
+
+els.calStart.addEventListener('click', async () => {
+  els.calStart.disabled = true;
+  els.calStatus.className = 'notice';
+  els.calStatus.textContent = 'Listening. Stay quiet.';
+  const rec = new Recorder();
+  app.rec = rec;
+  rec.onlevel((rms) => setMeter(rms, true));
+  try {
+    await rec.start(); // first await, still inside the tap gesture
+  } catch (err) {
+    app.rec = null;
+    calFail(micError(err));
+    return;
+  }
+  setTimeout(async () => {
+    if (app.rec !== rec) return; // locked or replaced meanwhile
+    const { samples, sampleRate } = rec.stop();
+    app.rec = null;
+    resetMeter();
+    if (!samples.length) { calFail('The booth heard nothing. Check your microphone, then start again.'); return; }
+    els.calStatus.textContent = 'Measuring.';
+    try {
+      const res = await api('/api/noise?src_rate=' + Math.round(sampleRate), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Blob([samples.buffer]),
+      });
+      if (!res.ok) throw new Error('status ' + res.status);
+      const data = await res.json();
+      if (typeof data.noise_rms === 'number' && Number.isFinite(data.noise_rms)) {
+        app.noiseRms = data.noise_rms;
+        localStorage.setItem(NOISE_KEY, String(data.noise_rms));
+      }
+      enterBooth();
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      calFail('The booth could not save the measurement. Check the connection and start again.');
+    }
+  }, CAL_MS);
+});
+
+function calFail(text) {
+  resetMeter();
+  els.calStart.disabled = false;
+  els.calStatus.className = 'notice notice-warn';
+  els.calStatus.textContent = text;
+}
+
+function micError(err) {
+  const name = err && err.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Microphone access is blocked. Allow the microphone for this site, then try again.';
+  }
+  if (name === 'NotFoundError') return 'No microphone found. Plug one in, then try again.';
+  return (err && err.message ? err.message + '. ' : '') + 'Check your microphone, then try again.';
+}
+
+// ---------- booth ----------
+
+function enterBooth() {
+  if (app.index >= app.prompts.length) { show('done'); els.doneDownload.focus(); return; }
+  show('booth');
+  app.state = 'idle';
+  app.take = null;
+  renderPrompt();
+  render();
+}
+
+function renderPrompt() {
+  els.prompt.textContent = promptText(app.prompts[app.index]);
+  els.count.textContent = 'Prompt ' + (app.index + 1) + ' of ' + app.prompts.length;
+  els.timer.textContent = '0:00';
+  resetMeter();
+}
+
+function button(label, cls, onClick, opts = {}) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'btn ' + cls;
+  b.textContent = label;
+  if (opts.disabled) b.disabled = true;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function render() {
+  els.actions.replaceChildren();
+  els.menuBtn.disabled = app.state === 'recording' || app.state === 'uploading';
+  if (app.state === 'idle') {
+    els.actions.append(button('Start recording', 'btn-primary', onRecord));
+  } else if (app.state === 'recording') {
+    els.actions.append(button('Stop', 'btn-live', onStop));
+  } else if (app.state === 'review' || app.state === 'uploading') {
+    const busy = app.state === 'uploading';
+    els.actions.append(
+      button(busy ? 'Saving' : 'Accept', 'btn-primary', onAccept, { disabled: busy }),
+      button('Re-record', 'btn-ghost', onRerecord, { disabled: busy }),
+      button('Play again', 'btn-ghost', onPlayAgain, { disabled: busy }),
+    );
+  }
+  const first = els.actions.querySelector('button:not(:disabled)');
+  if (first && app.state !== 'uploading') first.focus({ preventScroll: true });
+}
+
+async function onRecord() {
+  if (app.state !== 'idle') return;
+  closeMenu();
+  setMessage('');
+  const rec = new Recorder();
+  rec.onlevel((rms) => setMeter(rms, true));
+  app.rec = rec;
+  app.state = 'recording'; // set before the await so a double tap cannot start twice
+  render();
+  try {
+    await rec.start(); // first await, still inside the tap gesture
+  } catch (err) {
+    app.rec = null;
+    app.state = 'idle';
+    render();
+    setMessage(micError(err), 'warn');
+    return;
+  }
+  app.startedAt = performance.now();
+  els.timer.textContent = '0:00';
+  app.timerId = setInterval(() => {
+    els.timer.textContent = formatTime(performance.now() - app.startedAt);
+  }, 200);
+}
+
+async function onStop() {
+  if (app.state !== 'recording' || !app.rec) return;
+  clearInterval(app.timerId);
+  app.timerId = null;
+  const rec = app.rec;
+  const take = rec.stop();
+  resetMeter();
+  if (!take.samples.length) {
+    app.rec = null;
+    app.state = 'idle';
+    render();
+    setMessage('The booth heard nothing. Check your microphone, then start recording again.', 'warn');
+    return;
+  }
+  app.take = take;
+  app.state = 'review';
+  render();
+  if (els.skip.checked) {
+    setMessage('Accept to save, or re-record.');
+  } else {
+    setMessage('Listening back.');
+    await play();
+    if (app.state === 'review') setMessage('Accept to save, or re-record.');
+  }
+}
+
+async function play() {
+  const take = app.take;
+  if (!take || !take.samples.length || !app.rec) return; // never play empty audio
+  try {
+    await app.rec.playback(take.samples, take.sampleRate);
+  } catch (err) {
+    setMessage('The booth could not play that back. You can still accept or re-record.', 'warn');
+  }
+}
+
+async function onPlayAgain() {
+  if (app.state !== 'review') return;
+  await play();
+}
+
+function onRerecord() {
+  if (app.state !== 'review') return;
+  teardownRecorder();
+  app.take = null;
+  app.state = 'idle';
+  setMessage('');
+  resetMeter();
+  els.timer.textContent = '0:00';
+  render();
+}
+
+async function onAccept() {
+  if (app.state !== 'review' || !app.take) return; // blocks duplicate submits
+  const take = app.take;
+  if (!take.samples.length) return;
+  app.state = 'uploading';
+  render(); // disables Accept, Re-record and Play again
+  if (app.rec) app.rec.stopPlayback();
+  setMessage('Saving.');
+  const text = promptText(app.prompts[app.index]);
+  let query = 'src_rate=' + Math.round(take.sampleRate) + '&prompt_text=' + encodeURIComponent(text);
+  if (app.noiseRms !== null) query += '&noise_rms=' + encodeURIComponent(app.noiseRms);
+  let res;
+  try {
+    res = await api('/api/clips?' + query, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new Blob([take.samples.buffer]),
+    });
+  } catch (err) {
+    if (err instanceof AuthError) return; // gate is already showing
+    backToReview('The booth could not reach the server. Check the connection, then accept again.', 'warn');
+    return;
+  }
+  if (res.status === 200) {
+    let warning = '';
+    try { warning = (await res.json()).warning || ''; } catch (_) { /* body is optional */ }
+    teardownRecorder();
+    app.take = null;
+    app.index += 1;
+    app.state = 'idle';
+    enterBooth();
+    if (app.index < app.prompts.length) {
+      setMessage(warning ? 'Saved. ' + warning : 'Saved.', warning ? 'warn' : 'ok');
+    }
+  } else if (res.status === 422) {
+    let reason = 'The clip was rejected.';
+    try { reason = (await res.json()).reason || reason; } catch (_) {}
+    backToReview(reason + ' Re-record this prompt.', 'warn');
+  } else {
+    backToReview('The booth could not save that clip (error ' + res.status + '). Accept again, or re-record.', 'warn');
+  }
+}
+
+function backToReview(text, kind) {
+  app.state = 'review'; // re-enables Accept after the response
+  render();
+  setMessage(text, kind);
+}
+
+function teardownRecorder() {
+  if (app.timerId) { clearInterval(app.timerId); app.timerId = null; }
+  const rec = app.rec;
+  app.rec = null;
+  if (rec) {
+    rec.onlevel(null);
+    rec.stopPlayback();
+    rec.stop(); // releases mic if still open; harmless otherwise
+  }
+}
+
+// ---------- menu ----------
+
+function closeMenu() {
+  els.menu.hidden = true;
+  els.menuBtn.setAttribute('aria-expanded', 'false');
+}
+
+els.menuBtn.addEventListener('click', () => {
+  const open = els.menu.hidden;
+  els.menu.hidden = !open;
+  els.menuBtn.setAttribute('aria-expanded', String(open));
+  if (open) els.menu.querySelector('input, button').focus();
+});
+
+document.addEventListener('click', (e) => {
+  if (!els.menu.hidden && !els.menu.contains(e.target) && e.target !== els.menuBtn) closeMenu();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !els.menu.hidden) { closeMenu(); els.menuBtn.focus(); }
+});
+
+els.skip.addEventListener('change', () => {
+  localStorage.setItem(SKIP_KEY, els.skip.checked ? '1' : '0');
+});
+
+els.menuRecal.addEventListener('click', () => {
+  closeMenu();
+  teardownRecorder();
+  app.state = 'idle';
+  showCalibrate();
+});
+
+els.menuLock.addEventListener('click', () => {
+  localStorage.removeItem(PASS_KEY);
+  showGate('');
+});
+
+// ---------- download ----------
+
+async function download() {
+  if (app.downloading) return;
+  app.downloading = true;
+  closeMenu();
+  els.menuDownload.disabled = true;
+  els.doneDownload.disabled = true;
+  setMessage('Preparing the download.');
+  try {
+    const res = await api('/api/download');
+    if (!res.ok) throw new Error('status ' + res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'voice-dataset.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    setMessage('Dataset downloaded.', 'ok');
+  } catch (err) {
+    if (!(err instanceof AuthError)) {
+      setMessage('The booth could not download the dataset. Check the connection, then try again.', 'warn');
+    }
+  } finally {
+    app.downloading = false;
+    els.menuDownload.disabled = false;
+    els.doneDownload.disabled = false;
+  }
+}
+
+els.menuDownload.addEventListener('click', download);
+els.doneDownload.addEventListener('click', download);
+
+// ---------- start ----------
+
+boot();

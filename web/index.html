@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e9edf1">
+  <title>Voice booth</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@500&family=Public+Sans:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="app" class="booth">
+
+    <!-- Passphrase gate -->
+    <section id="view-gate" class="view" hidden>
+      <h1 class="title">Voice booth</h1>
+      <p class="lede">Enter the passphrase to open the booth.</p>
+      <form id="gate-form" class="stack" autocomplete="off">
+        <label class="field">
+          <span class="field-label">Passphrase</span>
+          <input id="gate-input" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="gate-error" class="notice notice-error" role="alert" hidden></p>
+        <button class="btn btn-primary" type="submit">Open booth</button>
+      </form>
+    </section>
+
+    <!-- Noise calibration -->
+    <section id="view-calibrate" class="view" hidden>
+      <h1 class="title">Measure the room</h1>
+      <p class="lede">Stay quiet for two seconds so the booth can learn your background noise.</p>
+      <div class="meter" aria-hidden="true"><div class="meter-fill" data-meter></div></div>
+      <p id="cal-status" class="notice" role="status">Ready when you are.</p>
+      <button id="cal-start" class="btn btn-primary" type="button">Start calibration</button>
+    </section>
+
+    <!-- Teleprompter -->
+    <section id="view-booth" class="view view-booth" hidden>
+      <header class="bar">
+        <p id="count" class="count" aria-live="polite"></p>
+        <button id="menu-btn" class="btn btn-quiet" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu">Menu</button>
+        <div id="menu" class="menu" hidden>
+          <label class="menu-toggle">
+            <input id="skip-listen" type="checkbox">
+            <span>Skip listen-back</span>
+          </label>
+          <button id="menu-download" class="menu-item" type="button">Download dataset</button>
+          <button id="menu-recal" class="menu-item" type="button">Measure the room again</button>
+          <button id="menu-lock" class="menu-item" type="button">Lock booth</button>
+        </div>
+      </header>
+
+      <div class="stage">
+        <p id="prompt" class="prompt" aria-live="polite"></p>
+      </div>
+
+      <div class="deck">
+        <div class="readout">
+          <div class="meter" aria-hidden="true"><div class="meter-fill" data-meter></div></div>
+          <span id="timer" class="timer">0:00</span>
+        </div>
+        <p id="message" class="notice" role="status"></p>
+        <div id="actions" class="actions"></div>
+      </div>
+    </section>
+
+    <!-- Finished -->
+    <section id="view-done" class="view" hidden>
+      <h1 class="title">Every prompt is recorded</h1>
+      <p class="lede">Download the dataset when you are ready.</p>
+      <p id="done-message" class="notice" role="status"></p>
+      <button id="done-download" class="btn btn-primary" type="button">Download dataset</button>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

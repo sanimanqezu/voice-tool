@@ -83,3 +83,44 @@ everything already tried, the licensing caveats, and a detailed build plan.
 - **Licensing:** XTTS and F5-TTS model weights are **non-commercial**. For a commercial ad,
   either use my real recording, fine-tune a commercially-licensed base, or use a paid engine
   with a commercial licence. Chatterbox is commercially licensed but had the accent problem.
+
+## Recording app
+
+A phone-first teleprompter that shows one prompt at a time and records clean 24 kHz mono
+WAV audio, saved with its transcript as a training pair for fine-tuning.
+
+- `server/` - FastAPI backend (`serve:app`), gated by a passphrase
+- `web/` - static frontend (no build step)
+
+### Local dev
+
+```
+cd server
+python -m venv .venv
+.venv/Scripts/activate        # Windows; on macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+set VOICE_PASSPHRASE=choose-a-passphrase    # PowerShell: $env:VOICE_PASSPHRASE="..."
+uvicorn serve:app
+```
+
+Run uvicorn from `server/`, because `prompts.txt` and the modules resolve relative to it.
+Open the localhost URL that uvicorn prints and enter the passphrase. The backend serves
+`web/` itself, so `API_BASE` in `web/config.js` stays empty (same-origin). Clips go to the
+local storage backend by default. Run the tests with `python -m pytest -v` from `server/`.
+
+### Deploy
+
+- **Frontend:** Vercel, static site, root directory `web/` (see `web/vercel.json`).
+- **Backend:** Render web service from `server/render.yaml`. It must run with
+  `--workers 1`, because the clip-id save path uses a process-local lock.
+- **Storage:** a private Cloudflare R2 bucket (`STORAGE_BACKEND=r2`).
+- **Secrets:** the `voice-tool` entry in the portfolio-secrets vault holds the env vars
+  (copy `secrets/voice-tool.env.example`, fill real values, then `npm run seal`).
+  Render decrypts them at boot like the other backends.
+
+Two requirements before going live:
+
+1. Set `CORS_ORIGIN` on the backend to the exact Vercel origin (for example
+   `https://voice-tool.vercel.app`). CORS is only enabled when this is set, so without it
+   the browser preflight fails.
+2. Set `API_BASE` in `web/config.js` to the Render URL (no trailing slash).

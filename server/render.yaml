@@ -1,0 +1,30 @@
+# Render web service for the voice-tool backend.
+# No secret values live here: every sync:false key is set in the Render dashboard
+# (or decrypted from the portfolio-secrets vault at boot, like the other backends).
+services:
+  - type: web
+    name: voice-tool-api
+    runtime: python
+    rootDir: server
+    buildCommand: pip install -r requirements.txt
+    # --workers 1 is mandatory: the clip save path uses a process-local lock.
+    startCommand: uvicorn serve:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: STORAGE_BACKEND
+        value: r2
+      - key: VOICE_PASSPHRASE
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ENDPOINT
+        sync: false
+      # Must be the exact Vercel origin, e.g. https://voice-tool.vercel.app
+      - key: CORS_ORIGIN
+        sync: false

@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+numpy
+soundfile
+scipy
+boto3
+num2words
+python-multipart
+httpx
+pytest

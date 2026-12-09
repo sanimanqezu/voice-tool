@@ -1,0 +1,43 @@
+# --- Virtual environments (never commit; rebuild from requirements-*.txt) ---
+venv/
+*-venv/
+.venv/
+env/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Personal voice data (private: do NOT publish real voice recordings) ---
+samples/
+data/
+recordings/
+datasets/
+*.wav
+*.mp3
+*.flac
+*.m4a
+
+# --- Model weights / caches (large, downloaded on first run) ---
+models/
+checkpoints/
+*.pt
+*.pth
+*.safetensors
+.cache/
+hf_cache/
+
+# --- Generated output ---
+output/
+out/
+*.mov
+*.mp4
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

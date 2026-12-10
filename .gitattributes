@@ -1,0 +1,5 @@
+# Shell scripts must stay LF so they run on the Linux deploy host (Render).
+*.sh text eol=lf
+
+# age-encrypted vault files are binary: never apply EOL/charset conversion.
+*.age binary

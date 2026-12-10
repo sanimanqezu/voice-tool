@@ -36,6 +36,15 @@ out/
 *.mov
 *.mp4
 
+# --- Vault-decrypted secrets (portfolio-secrets) ---
+# The decrypted .env is build-only plaintext: NEVER commit it. The temp key file
+# and the downloaded age binary are build artifacts. The encrypted secrets.env.age
+# IS committed on purpose (it is safe - only AGE_KEY can decrypt it), so it is not
+# ignored here.
+.env
+.age_key.tmp
+.agebin/
+
 # --- OS / editor ---
 .DS_Store
 Thumbs.db

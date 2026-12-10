@@ -1,36 +1,28 @@
 # Render web service for the voice-tool backend.
-# No secret values live here: every sync:false key is set in the Render dashboard
-# (or decrypted from the portfolio-secrets vault at boot, like the other backends).
+# Secrets are decrypted from the portfolio-secrets vault at boot: the start
+# command runs load-secrets.sh (which needs only AGE_KEY) to turn the committed,
+# encrypted server/secrets.env.age into a .env, then exports it before uvicorn.
+# The ONLY key you set in the Render dashboard is AGE_KEY; everything else
+# (VOICE_PASSPHRASE, S3_*, CORS_ORIGIN, KEEPALIVE_PEERS) comes from the vault.
 services:
   - type: web
     name: voice-tool-api
     runtime: python
     rootDir: server
     buildCommand: pip install -r requirements.txt
+    # Decrypt the vault (if AGE_KEY is set), export the .env, then start.
     # --workers 1 is mandatory: the clip save path uses a process-local lock.
-    startCommand: uvicorn serve:app --host 0.0.0.0 --port $PORT --workers 1
+    startCommand: "sh load-secrets.sh && if [ -f .env ]; then set -a; . ./.env; set +a; fi && uvicorn serve:app --host 0.0.0.0 --port $PORT --workers 1"
     healthCheckPath: /api/health
     envVars:
+      # The ONE key you set in the Render dashboard; it decrypts everything else.
+      - key: AGE_KEY
+        sync: false
+      # Storage mode is not secret; keeps the service fail-closed (s3 requires
+      # VOICE_PASSPHRASE) even if the vault step is ever skipped.
       - key: STORAGE_BACKEND
         value: s3
-      - key: VOICE_PASSPHRASE
-        sync: false
-      - key: S3_BUCKET
-        sync: false
-      - key: S3_ENDPOINT
-        sync: false
-      - key: S3_REGION
-        sync: false
-      - key: S3_ACCESS_KEY_ID
-        sync: false
-      - key: S3_SECRET_ACCESS_KEY
-        sync: false
-      # Must be the exact Vercel origin, e.g. https://voice-tool.vercel.app
-      - key: CORS_ORIGIN
-        sync: false
-      # Comma-separated base URLs of the OTHER two backends (set in the dashboard).
-      - key: KEEPALIVE_PEERS
-        sync: false
+      # Non-secret keep-alive config (not stored in the vault).
       - key: KEEPALIVE_WINDOW
         value: "09:00-16:30"
       - key: KEEPALIVE_TZ

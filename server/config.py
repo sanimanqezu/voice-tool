@@ -21,6 +21,9 @@ class Settings:
     s3_secret_access_key: str | None = field(default=None, repr=False)
     cors_origin: str | None = None
     port: int = 8000
+    keepalive_peers: tuple[str, ...] = ()
+    keepalive_window: str = "09:00-17:00"
+    keepalive_tz: str = "Africa/Johannesburg"
 
 
 def get_settings() -> Settings:
@@ -55,6 +58,11 @@ def get_settings() -> Settings:
         s3_secret_access_key=env.get("S3_SECRET_ACCESS_KEY") or None,
         cors_origin=env.get("CORS_ORIGIN") or None,
         port=int(env.get("PORT") or 8000),
+        keepalive_peers=tuple(
+            p.strip() for p in (env.get("KEEPALIVE_PEERS") or "").split(",") if p.strip()
+        ),
+        keepalive_window=env.get("KEEPALIVE_WINDOW") or "09:00-17:00",
+        keepalive_tz=env.get("KEEPALIVE_TZ") or "Africa/Johannesburg",
     )
 
 

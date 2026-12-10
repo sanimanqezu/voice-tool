@@ -13,9 +13,12 @@ S3 = {
 }
 
 
+KEEPALIVE = ["KEEPALIVE_PEERS", "KEEPALIVE_WINDOW", "KEEPALIVE_TZ"]
+
+
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for k in S3:
+    for k in [*S3, *KEEPALIVE]:
         monkeypatch.delenv(k, raising=False)
 
 
@@ -42,3 +45,45 @@ def test_s3_missing_var_raises_naming_it(monkeypatch, missing):
 def test_local_does_not_require_s3_vars(monkeypatch):
     monkeypatch.setenv("STORAGE_BACKEND", "local")
     assert get_settings().storage_backend == "local"
+
+
+def test_keepalive_peers_parses_comma_list(monkeypatch):
+    monkeypatch.setenv("KEEPALIVE_PEERS", "https://a,https://b")
+    assert get_settings().keepalive_peers == ("https://a", "https://b")
+
+
+def test_keepalive_peers_trims_and_drops_empties(monkeypatch):
+    monkeypatch.setenv("KEEPALIVE_PEERS", " https://a , ,https://b, ,")
+    assert get_settings().keepalive_peers == ("https://a", "https://b")
+
+
+@pytest.mark.parametrize("value", [None, "", " , ,"])
+def test_keepalive_peers_defaults_to_empty_tuple(monkeypatch, value):
+    if value is not None:
+        monkeypatch.setenv("KEEPALIVE_PEERS", value)
+    assert get_settings().keepalive_peers == ()
+
+
+def test_keepalive_window_and_tz_default_when_unset():
+    s = get_settings()
+    assert s.keepalive_window == "09:00-17:00"
+    assert s.keepalive_tz == "Africa/Johannesburg"
+
+
+def test_keepalive_window_and_tz_read_from_env(monkeypatch):
+    monkeypatch.setenv("KEEPALIVE_WINDOW", "08:30-18:00")
+    monkeypatch.setenv("KEEPALIVE_TZ", "UTC")
+    s = get_settings()
+    assert s.keepalive_window == "08:30-18:00"
+    assert s.keepalive_tz == "UTC"
+
+
+def test_keepalive_settings_never_raise_and_do_not_need_s3(monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("KEEPALIVE_PEERS", "not-a-url,,")
+    monkeypatch.setenv("KEEPALIVE_WINDOW", "")
+    monkeypatch.setenv("KEEPALIVE_TZ", "")
+    s = get_settings()
+    assert s.keepalive_peers == ("not-a-url",)
+    assert s.keepalive_window == "09:00-17:00"
+    assert s.keepalive_tz == "Africa/Johannesburg"

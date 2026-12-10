@@ -53,7 +53,7 @@ async function checkReady() {
   try {
     window.serviceNotice && window.serviceNotice.markWaking();
     let res;
-    try { res = await fetch(API_BASE + '/api/voice/status'); } finally { window.serviceNotice && window.serviceNotice.markAwake(); }
+    try { res = await fetch(API_BASE + '/api/voice/status', { headers: authHeader() }); } finally { window.serviceNotice && window.serviceNotice.markAwake(); }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     ready = !!j.ready;

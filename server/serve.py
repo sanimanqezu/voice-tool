@@ -22,11 +22,12 @@ import dataset
 import keepalive
 import session
 import voice_endpoint
-from auth import require_passphrase, verify_passphrase
+from auth import verify_passphrase
 from config import Settings, get_settings, make_storage
 import promptstore
 
 SESSION_TTL = 30 * 24 * 3600  # browser token: 30 days
+COLAB_TTL = 180 * 24 * 3600  # Colab token: longer, pasted into a notebook
 
 MAX_CHARS = 600  # per /api/speak request
 # Hard ceiling on the audio we buffer from the upstream Colab. 600 chars of speech
@@ -219,14 +220,33 @@ def version():
     }
 
 
-@app.get("/api/prompts", dependencies=[Depends(require_account)])
-def get_prompts(storage=Depends(get_storage)):
+def require_account_id(account_id: str | None = Depends(require_account)) -> str:
+    """Like require_account, but rejects passphrase-only callers: a real account
+    token is required because the response is scoped to one account's storage."""
+    if account_id is None:
+        raise HTTPException(status_code=401, detail="account token required")
+    return account_id
+
+
+def _dataset_prefix(account_id: str) -> str:
+    return accounts.account_base(account_id) + "dataset/"
+
+
+@app.get("/api/auth/colab-token")
+def auth_colab_token(account_id: str = Depends(require_account_id)):
+    s = get_settings()
+    token = session.issue(account_id, _now(), s.auth_token_secret or "", COLAB_TTL)
+    return {"token": token}
+
+
+@app.get("/api/prompts")
+def get_prompts(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
     prompts = promptstore.load(storage, str(PROMPTS_PATH))
     return {"prompts": prompts, "total": len(prompts)}
 
 
-@app.put("/api/prompts", dependencies=[Depends(require_account)])
-def put_prompts(body: Any = Body(...), storage=Depends(get_storage)):
+@app.put("/api/prompts")
+def put_prompts(account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
     lines = body.get("prompts") if isinstance(body, dict) else body
     if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
         return JSONResponse(
@@ -237,10 +257,10 @@ def put_prompts(body: Any = Body(...), storage=Depends(get_storage)):
     return {"prompts": prompts, "total": len(prompts)}
 
 
-@app.get("/api/progress", dependencies=[Depends(require_account)])
-def get_progress(storage=Depends(get_storage)):
+@app.get("/api/progress")
+def get_progress(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
     prompts = promptstore.load(storage, str(PROMPTS_PATH))
-    progress = dataset.load_progress(storage)
+    progress = dataset.load_progress(storage, prefix=_dataset_prefix(account_id))
     return {
         "next_index": dataset.resume_index(prompts, progress),
         "recorded": list(progress.keys()),
@@ -254,8 +274,8 @@ def _bad_rate() -> JSONResponse:
     )
 
 
-@app.post("/api/noise", dependencies=[Depends(require_account)])
-async def post_noise(request: Request, src_rate: int):
+@app.post("/api/noise")
+async def post_noise(request: Request, src_rate: int, account_id: str = Depends(require_account_id)):
     if src_rate <= 0:
         return _bad_rate()
     samples = _pcm(await request.body())
@@ -264,12 +284,13 @@ async def post_noise(request: Request, src_rate: int):
     return {"noise_rms": _finite(rms)}
 
 
-@app.post("/api/clips", dependencies=[Depends(require_account)])
+@app.post("/api/clips")
 async def post_clip(
     request: Request,
     src_rate: int,
     prompt_text: str,
     noise_rms: float | None = None,
+    account_id: str = Depends(require_account_id),
     storage=Depends(get_storage),
 ):
     if src_rate <= 0:
@@ -282,7 +303,9 @@ async def post_clip(
                 status_code=422, content={"reason": q.reason, "metrics": _metrics(q)}
             )
         training, master = audio.convert_clip(samples, src_rate)
-        rec = dataset.save_clip(storage, prompt_text, training, master, q.warning)
+        rec = dataset.save_clip(
+            storage, prompt_text, training, master, q.warning, prefix=_dataset_prefix(account_id)
+        )
     return {
         "clip_id": rec.clip_id,
         "wav_path": rec.wav_path,
@@ -291,34 +314,35 @@ async def post_clip(
     }
 
 
-@app.get("/api/download", dependencies=[Depends(require_passphrase)])
-def download(storage=Depends(get_storage)):
+@app.get("/api/download")
+def download(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
     return StreamingResponse(
-        dataset.build_zip_stream(storage),
+        dataset.build_zip_stream(storage, prefix=_dataset_prefix(account_id)),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="voice-dataset.zip"'},
     )
 
 
-@app.post("/api/voice/endpoint", dependencies=[Depends(require_passphrase)])
-def register_voice_endpoint(body: Any = Body(...), storage=Depends(get_storage)):
+@app.post("/api/voice/endpoint")
+def register_voice_endpoint(account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
     url = body.get("url") if isinstance(body, dict) else None
     if not isinstance(url, str) or not _valid_endpoint_url(url):
         return JSONResponse(
             status_code=422,
             content={"reason": "url must be https on a *.trycloudflare.com host"},
         )
-    voice_endpoint.register(storage, url, _now())
+    voice_endpoint.register(storage, url, _now(), prefix=accounts.account_base(account_id))
     return {"ok": True}
 
 
 @app.get("/api/voice/status")
-def voice_status(storage=Depends(get_storage)):
-    return {"ready": voice_endpoint.live_url(storage, _now()) is not None}
+def voice_status(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    live = voice_endpoint.live_url(storage, _now(), prefix=accounts.account_base(account_id))
+    return {"ready": live is not None}
 
 
-@app.post("/api/speak", dependencies=[Depends(require_account)])
-async def speak(body: Any = Body(...), storage=Depends(get_storage)):
+@app.post("/api/speak")
+async def speak(account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
     text = body.get("text") if isinstance(body, dict) else None
     if not isinstance(text, str):
         return JSONResponse(status_code=422, content={"reason": "text is required"})
@@ -327,7 +351,7 @@ async def speak(body: Any = Body(...), storage=Depends(get_storage)):
         return JSONResponse(status_code=422, content={"reason": "text is empty"})
     if len(text) > MAX_CHARS:
         return JSONResponse(status_code=422, content={"reason": f"text exceeds {MAX_CHARS} characters"})
-    url = voice_endpoint.live_url(storage, _now())
+    url = voice_endpoint.live_url(storage, _now(), prefix=accounts.account_base(account_id))
     if not url:
         return JSONResponse(status_code=503, content={"reason": "voice offline - start your Colab session"})
     passphrase = get_settings().passphrase or ""

@@ -25,22 +25,42 @@ from config import Settings, get_settings, make_storage
 import promptstore
 
 MAX_CHARS = 600  # per /api/speak request
+# Hard ceiling on the audio we buffer from the upstream Colab. 600 chars of speech
+# is well under a megabyte; this caps a runaway/hostile tunnel from OOM-ing the
+# small (512 MB) backend host.
+MAX_AUDIO_BYTES = 8 * 1024 * 1024
 _TUNNEL_SUFFIX = ".trycloudflare.com"
+
+
+class UpstreamTooLarge(Exception):
+    """The upstream voice response exceeded MAX_AUDIO_BYTES."""
+
 
 # Indirections so tests can inject a clock and stub the upstream call.
 _now = time.time
 
 
+def _read_capped(chunks, cap: int = MAX_AUDIO_BYTES) -> bytes:
+    """Accumulate byte chunks, aborting past `cap` instead of buffering unboundedly."""
+    out = bytearray()
+    for chunk in chunks:
+        out += chunk
+        if len(out) > cap:
+            raise UpstreamTooLarge()
+    return bytes(out)
+
+
 def _post_speak(url: str, text: str, passphrase: str) -> bytes:
     """POST text to the live Colab endpoint; return WAV bytes. Raises on failure."""
-    resp = httpx.post(
+    with httpx.stream(
+        "POST",
         url.rstrip("/") + "/speak",
         json={"text": text},
         headers={"X-Voice-Passphrase": passphrase},
         timeout=httpx.Timeout(60.0, connect=10.0),
-    )
-    resp.raise_for_status()
-    return resp.content
+    ) as resp:
+        resp.raise_for_status()
+        return _read_capped(resp.iter_bytes())
 
 
 def _valid_endpoint_url(url: str) -> bool:

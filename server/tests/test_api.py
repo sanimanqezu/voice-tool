@@ -280,3 +280,15 @@ def test_speak_502_on_upstream_error(client, monkeypatch):
     _register(client)
     r = client.post("/api/speak", json={"text": "hello"}, headers=H)
     assert r.status_code == 502 and "reason" in r.json()
+
+
+def test_read_capped_returns_body_under_cap():
+    import serve
+    assert serve._read_capped(iter([b"ab", b"cd"]), cap=100) == b"abcd"
+
+
+def test_read_capped_rejects_oversized_body():
+    import serve
+    chunks = [b"x" * 1024] * 10  # 10 KiB over a 5 KiB cap
+    with pytest.raises(serve.UpstreamTooLarge):
+        serve._read_capped(iter(chunks), cap=5 * 1024)

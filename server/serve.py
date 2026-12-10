@@ -1,5 +1,6 @@
 """FastAPI app: prompts, clips, progress, download. Run: uvicorn serve:app"""
 import math
+import os
 import re
 import threading
 from functools import lru_cache
@@ -33,11 +34,18 @@ _write_lock = threading.Lock()
 
 app = FastAPI(title="voice-tool recording app")
 
-_cors_origin = get_settings().cors_origin
-if _cors_origin:
+# CORS_ORIGIN may list one or more origins (comma-separated). Trailing slashes are
+# stripped so "https://site.app/" and "https://site.app" both match the browser's
+# slash-less Origin header.
+_cors_origins = [
+    o.strip().rstrip("/")
+    for o in (get_settings().cors_origin or "").split(",")
+    if o.strip()
+]
+if _cors_origins:
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[_cors_origin],
+        allow_origins=_cors_origins,
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["X-Voice-Passphrase", "Content-Type"],
         expose_headers=["Content-Disposition"],
@@ -80,6 +88,16 @@ keepalive.install(app, get_settings())
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/version")
+def version():
+    # Non-secret deploy diagnostics: which commit is live and which CORS origins
+    # it accepts. RENDER_GIT_COMMIT is injected by Render.
+    return {
+        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:7],
+        "cors_origins": _cors_origins,
+    }
 
 
 @app.get("/api/prompts", dependencies=[Depends(require_passphrase)])

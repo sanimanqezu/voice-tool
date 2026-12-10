@@ -164,6 +164,43 @@ Vault template: the `voice-tool` template in the portfolio-secrets vault needs t
 (`KEEPALIVE_PEERS`, `KEEPALIVE_WINDOW`, `KEEPALIVE_TZ`) added as `REPLACE_ME` placeholders.
 Template only - never commit real values here.
 
+## Choosing and rotating `VOICE_PASSPHRASE`
+
+`VOICE_PASSPHRASE` is the single shared secret that gates every write and every
+private read on the backend (recording uploads, dataset download, synthesis, prompt
+edits). It lives in exactly two places: the server environment and your browser
+(`localStorage` key `voice.passphrase`). It is never stored in this repo - the repo
+only knows the key exists, as `sync: false` in `render.yaml` and `REPLACE_ME` in the
+vault template.
+
+Because it is stored rather than typed from memory, use a long random value, not a
+memorable phrase. Generate one in your own terminal (do not paste it into logs,
+screenshots, or commits):
+
+```
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+That yields ~43 header-safe characters (`A-Z a-z 0-9 _ -`), about 256 bits of
+entropy. There is no login throttling in front of the endpoint, so the length of
+this value is the whole defense against scripted guessing - do not shorten it.
+
+To rotate (do this immediately if it ever leaks):
+
+1. Generate a new value with the command above.
+2. Update the real value in the gitignored `voice-tool.env` in the portfolio-secrets
+   repo (the real file, not the `.example` template), then run `npm run seal` there
+   (uses your `AGE_KEY`). Commit and push the resulting encrypted `.age` file - it is
+   safe to commit because it is encrypted. (To get working quickly you can instead set
+   `VOICE_PASSPHRASE` directly in the Render dashboard and move it into the vault later.)
+3. Redeploy the Render service so it boots with the new value.
+4. Re-enter the new value in each browser you use: when the app prompts, or via
+   `localStorage.setItem('voice.passphrase','<new value>')` in the site's devtools
+   console, then reload. Clear the old one with `localStorage.removeItem('voice.passphrase')`.
+
+The moment the server restarts with the new value, the old passphrase stops working
+everywhere.
+
 ## Keep-alive (free-tier hours)
 
 Render's free tier gives 750 instance-hours/month per account. Heartbeats run 09:00-16:30 SAST

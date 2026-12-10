@@ -8,3 +8,5 @@ num2words
 python-multipart
 httpx
 pytest
+piper-tts==1.2.0
+onnxruntime==1.18.1

@@ -242,3 +242,64 @@ def test_cors_allows_put_preflight(tmp_path, monkeypatch):
     })
     assert r.status_code == 200
     assert "PUT" in r.headers["access-control-allow-methods"]
+
+
+# ---- TTS endpoints ----
+
+def _publish_voice(root):
+    import tts
+    mk = "training/models/v1/model.onnx"
+    for k, v in ((mk, b"o"), (mk + ".json", b"{}")):
+        p = root / k
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(v)
+    (root / tts.CURRENT_KEY).write_text(
+        json.dumps({"version": "v1", "model": mk, "config": mk + ".json"})
+    )
+
+
+def test_voice_status_ungated_not_ready(client):
+    r = client.get("/api/voice/status")
+    assert r.status_code == 200 and r.json() == {"ready": False}
+
+
+def test_voice_status_ready(client, tmp_path):
+    _publish_voice(tmp_path)
+    assert client.get("/api/voice/status").json() == {"ready": True}
+
+
+def test_speak_requires_passphrase(client):
+    assert client.post("/api/speak", json={"text": "hi"}).status_code == 401
+
+
+def test_speak_not_ready_503(client):
+    r = client.post("/api/speak", json={"text": "hi"}, headers=H)
+    assert r.status_code == 503 and "reason" in r.json()
+
+
+def test_speak_bad_text_422(client, tmp_path):
+    _publish_voice(tmp_path)
+    assert client.post("/api/speak", json={"text": "  "}, headers=H).status_code == 422
+    assert client.post("/api/speak", json={"text": "a" * 601}, headers=H).status_code == 422
+
+
+def test_speak_happy_path(client, tmp_path, monkeypatch):
+    import tts
+    _publish_voice(tmp_path)
+    monkeypatch.setattr(tts, "CACHE_ROOT", tmp_path / "cache")
+    monkeypatch.setattr(tts, "_default_engine", lambda text, m, c: b"RIFFfake")
+    r = client.post("/api/speak", json={"text": "hello"}, headers=H)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "audio/wav"
+    assert r.content == b"RIFFfake"
+
+
+def test_speak_busy_429(client, monkeypatch):
+    import tts
+
+    def busy(*a, **k):
+        raise tts.Busy()
+
+    monkeypatch.setattr(tts, "synthesize", busy)
+    r = client.post("/api/speak", json={"text": "hello"}, headers=H)
+    assert r.status_code == 429 and "reason" in r.json()

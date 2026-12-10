@@ -9,13 +9,15 @@ from typing import Any
 import numpy as np
 from fastapi import Body, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import audio
 import dataset
 import presign
 import training_status
+import tts
 from auth import require_passphrase
 from config import Settings, get_settings, make_storage
 import promptstore
@@ -181,6 +183,27 @@ def train_upload_url(key: str = Body(..., embed=True), storage=Depends(get_stora
     if not presign.is_allowed_upload_key(key):
         return JSONResponse(status_code=422, content={"reason": "key not allowed"})
     return {"url": presign.generate_put_url(storage, key)}
+
+
+@app.get("/api/voice/status")
+def voice_status(storage=Depends(get_storage)):
+    return {"ready": tts.voice_ready(storage)}
+
+
+@app.post("/api/speak", dependencies=[Depends(require_passphrase)])
+async def speak(body: Any = Body(...), storage=Depends(get_storage)):
+    text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(text, str):
+        return JSONResponse(status_code=422, content={"reason": "text is required"})
+    try:
+        wav = await run_in_threadpool(tts.synthesize, storage, text)
+    except tts.NotReady:
+        return JSONResponse(status_code=503, content={"reason": "voice not ready"})
+    except tts.TextError as e:
+        return JSONResponse(status_code=422, content={"reason": str(e)})
+    except tts.Busy:
+        return JSONResponse(status_code=429, content={"reason": "busy, try again"})
+    return Response(content=wav, media_type="audio/wav")
 
 
 # Local-dev convenience: serve the frontend. Mounted last so /api/* wins.

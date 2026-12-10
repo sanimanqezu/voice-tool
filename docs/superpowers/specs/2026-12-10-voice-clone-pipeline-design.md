@@ -129,7 +129,7 @@ surprised by a slow first request outside working hours.
 
 ## Architecture
 
-Three phases, one shared B2 bucket (`sanele-voice-tool`), one FastAPI backend
+Three phases, one shared B2 bucket (`<your-bucket>`), one FastAPI backend
 on Render serving both recording and speaking, two frontend pages on Vercel.
 
 ```

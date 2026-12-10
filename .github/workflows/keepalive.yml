@@ -3,10 +3,11 @@
 name: keepalive
 on:
   schedule:
-    # Cron is UTC. 7-14 UTC = ~09:00-17:00 SAST (Africa/Johannesburg is UTC+2, no DST).
-    # Keep it inside the warm window so services can cold-start after hours and stay
-    # within the 750h/month free budget.
-    - cron: "*/10 7-14 * * *"
+    # Cron is UTC. 07:00-14:30 UTC = 09:00-16:30 SAST (UTC+2, no DST). Pings stop by 16:30 so
+    # the ~15-min Render spin-down tail ends by ~16:45, keeping each service warm at/under ~8h/day
+    # and the 3-service account total under 750h/month even in 31-day months.
+    - cron: "*/10 7-13 * * *"
+    - cron: "0,10,20,30 14 * * *"
   workflow_dispatch:
 permissions: {}
 jobs:

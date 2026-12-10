@@ -32,6 +32,6 @@ services:
       - key: KEEPALIVE_PEERS
         sync: false
       - key: KEEPALIVE_WINDOW
-        value: "09:00-17:00"
+        value: "09:00-16:30"
       - key: KEEPALIVE_TZ
         value: Africa/Johannesburg

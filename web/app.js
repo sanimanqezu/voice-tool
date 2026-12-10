@@ -1,13 +1,14 @@
 // Voice booth: account login, noise calibration, teleprompter flow.
 import { Recorder } from './recorder.js';
 import { API_BASE } from './config.js';
-import { createScriptEditor } from './script-editor.js';
 import { authHeader, clearToken, me, login, signup, signOut } from './auth.js';
 import { initHeader, hideHeader } from './profile-menu.js';
+import { generatePassage } from './passage.js';
 
 const NOISE_KEY = 'voice.noise_rms';
 const SKIP_KEY = 'voice.skip_listen';
 const CAL_MS = 2000;
+const MIN_SECONDS = 60; // a usable voice sample must be at least this long
 
 const $ = (id) => document.getElementById(id);
 const views = {
@@ -15,7 +16,6 @@ const views = {
   calibrate: $('view-calibrate'),
   booth: $('view-booth'),
   done: $('view-done'),
-  script: $('view-script'),
 };
 const els = {
   loginForm: $('login-form'),
@@ -30,7 +30,6 @@ const els = {
   signupError: $('signup-error'),
   calStart: $('cal-start'),
   calStatus: $('cal-status'),
-  count: $('count'),
   prompt: $('prompt'),
   timer: $('timer'),
   message: $('message'),
@@ -39,24 +38,24 @@ const els = {
   menu: $('menu'),
   skip: $('skip-listen'),
   menuDownload: $('menu-download'),
-  menuScript: $('menu-script'),
-  doneScript: $('done-script'),
   menuRecal: $('menu-recal'),
   menuLock: $('menu-lock'),
   doneDownload: $('done-download'),
+  doneRerecord: $('done-rerecord'),
   doneMessage: $('done-message'),
 };
 const meters = Array.from(document.querySelectorAll('.meter'));
 
 // state: idle | recording | review | uploading
 const app = {
-  prompts: [],
-  index: 0,
+  passage: '',
+  recorded: false, // this account already has a captured sample
   state: 'idle',
   rec: null,
   take: null, // { samples, sampleRate }
   timerId: null,
   startedAt: 0,
+  elapsedMs: 0, // length of the finished take, for the 60s floor
   noiseRms: null,
   downloading: false,
   loaded: false,
@@ -76,10 +75,6 @@ function setMessage(text, kind) {
     el.textContent = text || '';
     el.className = 'notice' + (kind ? ' notice-' + kind : '');
   }
-}
-
-function promptText(p) {
-  return typeof p === 'string' ? p : (p && (p.text || p.prompt)) || '';
 }
 
 function formatTime(ms) {
@@ -270,12 +265,10 @@ async function boot() {
   }
   initHeader(app.account, { onSignOut: doSignOut });
   try {
-    const [pr, pg] = await Promise.all([api('/api/prompts'), api('/api/progress')]);
-    if (!pr.ok || !pg.ok) throw new Error('status ' + pr.status + '/' + pg.status);
-    const prompts = await pr.json();
+    const pg = await api('/api/progress');
+    if (!pg.ok) throw new Error('status ' + pg.status);
     const progress = await pg.json();
-    app.prompts = prompts.prompts || [];
-    app.index = progress.next_index || 0;
+    app.recorded = (progress.recorded || []).length > 0;
   } catch (err) {
     if (err instanceof AuthError) return;
     show('auth');
@@ -290,7 +283,10 @@ async function boot() {
   const stored = localStorage.getItem(NOISE_KEY);
   app.noiseRms = stored !== null && stored !== '' && Number.isFinite(Number(stored)) ? Number(stored) : null;
   els.skip.checked = localStorage.getItem(SKIP_KEY) === '1'; // off by default
-  if (app.noiseRms === null) {
+  if (app.recorded) {
+    show('done');
+    els.doneDownload.focus();
+  } else if (app.noiseRms === null) {
     showCalibrate();
   } else {
     enterBooth();
@@ -368,17 +364,18 @@ function micError(err) {
 // ---------- booth ----------
 
 function enterBooth() {
-  if (app.index >= app.prompts.length) { show('done'); els.doneDownload.focus(); return; }
   show('booth');
   app.state = 'idle';
   app.take = null;
+  app.elapsedMs = 0;
+  if (!app.passage) app.passage = generatePassage();
   renderPrompt();
   render();
 }
 
 function renderPrompt() {
-  els.prompt.textContent = promptText(app.prompts[app.index]);
-  els.count.textContent = 'Prompt ' + (app.index + 1) + ' of ' + app.prompts.length;
+  els.prompt.textContent = app.passage;
+  els.prompt.classList.add('is-passage');
   els.timer.textContent = '0:00';
   resetMeter();
 }
@@ -402,8 +399,9 @@ function render() {
     els.actions.append(button('Stop', 'btn-live', onStop));
   } else if (app.state === 'review' || app.state === 'uploading') {
     const busy = app.state === 'uploading';
+    const tooShort = app.elapsedMs < MIN_SECONDS * 1000;
     els.actions.append(
-      button(busy ? 'Saving' : 'Accept', 'btn-primary', onAccept, { disabled: busy }),
+      button(busy ? 'Saving' : 'Accept', 'btn-primary', onAccept, { disabled: busy || tooShort }),
       button('Re-record', 'btn-ghost', onRerecord, { disabled: busy }),
       button('Play again', 'btn-ghost', onPlayAgain, { disabled: busy }),
     );
@@ -432,7 +430,9 @@ async function onRecord() {
   }
   waveStart(rec);
   app.startedAt = performance.now();
+  app.elapsedMs = 0;
   els.timer.textContent = '0:00';
+  setMessage('Read the whole passage. Record at least ' + MIN_SECONDS + ' seconds.');
   app.timerId = setInterval(() => {
     els.timer.textContent = formatTime(performance.now() - app.startedAt);
   }, 200);
@@ -455,8 +455,15 @@ async function onStop() {
     return;
   }
   app.take = take;
+  app.elapsedMs = (take.samples.length / take.sampleRate) * 1000;
   app.state = 'review';
   render();
+  const tooShort = app.elapsedMs < MIN_SECONDS * 1000;
+  if (tooShort) {
+    const secs = Math.floor(app.elapsedMs / 1000);
+    setMessage('That was only ' + secs + ' seconds. Read the whole passage - at least ' + MIN_SECONDS + ' seconds - then record again.', 'warn');
+    return;
+  }
   if (els.skip.checked) {
     setMessage('Accept to save, or re-record.');
   } else {
@@ -496,11 +503,12 @@ async function onAccept() {
   if (app.state !== 'review' || !app.take) return; // blocks duplicate submits
   const take = app.take;
   if (!take.samples.length) return;
+  if (app.elapsedMs < MIN_SECONDS * 1000) return; // the 60s floor
   app.state = 'uploading';
   render(); // disables Accept, Re-record and Play again
   if (app.rec) app.rec.stopPlayback();
   setMessage('Saving.');
-  const text = promptText(app.prompts[app.index]);
+  const text = app.passage;
   let query = 'src_rate=' + Math.round(take.sampleRate) + '&prompt_text=' + encodeURIComponent(text);
   if (app.noiseRms !== null) query += '&noise_rms=' + encodeURIComponent(app.noiseRms);
   let res;
@@ -520,17 +528,16 @@ async function onAccept() {
     try { warning = (await res.json()).warning || ''; } catch (_) { /* body is optional */ }
     teardownRecorder();
     app.take = null;
-    app.index += 1;
     app.state = 'idle';
-    enterBooth();
-    // setMessage writes both the booth and done-view notices, so the final clip's warning survives.
-    if (app.index < app.prompts.length || warning) {
-      setMessage(warning ? 'Saved. ' + warning : 'Saved.', warning ? 'warn' : 'ok');
-    }
+    app.recorded = true;
+    show('done');
+    els.doneDownload.focus();
+    // setMessage writes both the booth and done-view notices, so the warning survives.
+    setMessage(warning ? 'Saved. ' + warning : 'Saved.', warning ? 'warn' : 'ok');
   } else if (res.status === 422) {
     let reason = 'The clip was rejected.';
     try { reason = (await res.json()).reason || reason; } catch (_) {}
-    backToReview(reason + ' Re-record this prompt.', 'warn');
+    backToReview(reason + ' Read the whole passage and record again.', 'warn');
   } else {
     backToReview('The booth could not save that clip (error ' + res.status + '). Accept again, or re-record.', 'warn');
   }
@@ -596,40 +603,17 @@ function doSignOut() {
 
 els.menuLock.addEventListener('click', doSignOut);
 
-// ---------- script editor ----------
+// ---------- record again ----------
 
-const editor = createScriptEditor({
-  root: views.script,
-  api,
-  isAuthError: (err) => err instanceof AuthError,
-  // Reload the list and progress so the teleprompter uses the saved script.
-  // Clips are keyed by text, so a removed line that was recorded is just skipped.
-  onSaved: async () => { await reloadScript(); },
-  onClose: () => {
-    if (app.index >= app.prompts.length) { show('done'); els.doneDownload.focus(); } else enterBooth();
-  },
-});
-
-async function reloadScript() {
-  // Throws on failure so the editor can tell the user; never leaves a half-updated state.
-  const [pr, pg] = await Promise.all([api('/api/prompts'), api('/api/progress')]);
-  if (!pr.ok || !pg.ok) throw new Error('status ' + pr.status + '/' + pg.status);
-  const prompts = (await pr.json()).prompts || [];
-  const next = (await pg.json()).next_index || 0;
-  app.prompts = prompts;
-  app.index = next;
-}
-
-function openEditor() {
-  closeMenu();
-  teardownRecorder();
+els.doneRerecord.addEventListener('click', () => {
+  app.recorded = false;
+  app.passage = generatePassage(); // a fresh passage each time
+  app.take = null;
   app.state = 'idle';
-  show('script');
-  editor.open();
-}
-
-els.menuScript.addEventListener('click', openEditor);
-els.doneScript.addEventListener('click', openEditor);
+  setMessage('');
+  if (app.noiseRms === null) showCalibrate();
+  else enterBooth();
+});
 
 // ---------- download ----------
 

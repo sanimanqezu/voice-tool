@@ -382,3 +382,16 @@ a.menu-item { text-decoration: none; }
 .footer-brand { font-family: var(--display); font-weight: 700; font-size: 0.9rem; color: var(--ink); }
 .footer-note { opacity: 0.85; }
 .footer-copy { opacity: 0.7; }
+
+/* A full reading passage (Phase 3): smaller than a single prompt, and scrollable
+   so a minute of text fits without pushing the controls off-screen. */
+.stage { overflow: hidden; }
+.prompt.is-passage {
+  font-size: clamp(1.15rem, 2.2vw + 0.7rem, 1.6rem);
+  line-height: 1.5;
+  font-weight: 500;
+  text-wrap: normal;
+  max-height: 46vh;
+  overflow-y: auto;
+  align-self: stretch;
+}

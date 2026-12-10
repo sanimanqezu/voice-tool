@@ -30,6 +30,7 @@ SESSION_TTL = 30 * 24 * 3600  # browser token: 30 days
 COLAB_TTL = 180 * 24 * 3600  # Colab token: longer, pasted into a notebook
 
 MAX_CHARS = 600  # per /api/speak request
+MIN_CLIP_SECONDS = 60  # a usable voice sample must be at least this long
 # Hard ceiling on the audio we buffer from the upstream Colab. 600 chars of speech
 # is well under a megabyte; this caps a runaway/hostile tunnel from OOM-ing the
 # small (512 MB) backend host.
@@ -296,6 +297,11 @@ async def post_clip(
     if src_rate <= 0:
         return _bad_rate()
     samples = _pcm(await request.body())
+    if len(samples) / src_rate < MIN_CLIP_SECONDS:
+        return JSONResponse(
+            status_code=422,
+            content={"reason": f"recording must be at least {MIN_CLIP_SECONDS} seconds"},
+        )
     with _write_lock:
         q = audio.check_quality(samples, src_rate, noise_rms)
         if q.hard_reject:

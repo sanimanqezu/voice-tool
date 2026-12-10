@@ -21,6 +21,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_TOKEN_SECRET", TOKEN_SECRET)
     monkeypatch.setenv("MAX_ACCOUNTS", "5")
     import serve
+    # Most tests post short tones; the 60s floor is exercised in its own tests.
+    monkeypatch.setattr(serve, "MIN_CLIP_SECONDS", 0)
     return TestClient(serve.app)
 
 
@@ -433,3 +435,21 @@ def test_colab_token_registers_for_its_account(client):
 
 def test_colab_token_requires_account(client):
     assert client.get("/api/auth/colab-token").status_code == 401
+
+
+# ---- Phase 3: 60-second minimum ----
+
+def test_clip_under_min_seconds_rejected_422(client, tmp_path, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "MIN_CLIP_SECONDS", 2)
+    r = post_clip(client, tone(1))  # 1s < 2s floor
+    assert r.status_code == 422
+    assert "second" in r.json()["reason"].lower()
+    assert wavs(tmp_path) == []
+
+
+def test_clip_at_or_over_min_seconds_accepted(client, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "MIN_CLIP_SECONDS", 2)
+    r = post_clip(client, tone(3))  # 3s >= 2s floor
+    assert r.status_code == 200, r.text

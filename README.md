@@ -157,7 +157,7 @@ bucket key ever reaches Colab. Full steps and placeholders to confirm: [`trainin
 | `LOCAL_STORAGE_ROOT` | local mode data dir (default `./data`) |
 | `PORT` | set by Render |
 | `KEEPALIVE_PEERS` | comma-separated base URLs of the other backends (`sync: false`) |
-| `KEEPALIVE_WINDOW` | default `09:00-17:00` |
+| `KEEPALIVE_WINDOW` | warm window `HH:MM-HH:MM`; code default `09:00-17:00`, but `render.yaml` sets `09:00-16:30` so the spin-down tail ends by ~16:45 and the account stays under the 750h free cap |
 | `KEEPALIVE_TZ` | default `Africa/Johannesburg` |
 
 Vault template: the `voice-tool` template in the portfolio-secrets vault needs the new keys

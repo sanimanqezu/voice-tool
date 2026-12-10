@@ -28,3 +28,10 @@ services:
       # Must be the exact Vercel origin, e.g. https://voice-tool.vercel.app
       - key: CORS_ORIGIN
         sync: false
+      # Comma-separated base URLs of the OTHER two backends (set in the dashboard).
+      - key: KEEPALIVE_PEERS
+        sync: false
+      - key: KEEPALIVE_WINDOW
+        value: "09:00-17:00"
+      - key: KEEPALIVE_TZ
+        value: Africa/Johannesburg

@@ -1,0 +1,29 @@
+# FALLBACK heartbeat. cron-job.org is the primary (see README). Peer URLs come from
+# the repo variable KEEPALIVE_PEERS (comma-separated base URLs), never hardcoded.
+name: keepalive
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping each backend
+        env:
+          PEERS: ${{ vars.KEEPALIVE_PEERS }}
+        run: |
+          if [ -z "$PEERS" ]; then
+            echo "KEEPALIVE_PEERS repo variable not set; nothing to do"
+            exit 0
+          fi
+          IFS=',' read -ra URLS <<< "$PEERS"
+          for u in "${URLS[@]}"; do
+            u="$(echo "$u" | xargs)"
+            [ -z "$u" ] && continue
+            code="$(curl -s -o /dev/null -m 60 -w '%{http_code}' "${u%/}/api/ping" || true)"
+            echo "peer ping status: ${code:-none}"
+          done
+          exit 0

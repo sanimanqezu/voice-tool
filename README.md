@@ -132,3 +132,53 @@ Two requirements before going live:
    `https://voice-tool.vercel.app`). CORS is only enabled when this is set, so without it
    the browser preflight fails.
 2. Set `API_BASE` in `web/config.js` to the Render URL (no trailing slash).
+
+## Pages
+
+- **Record** (`index.html`) - teleprompter with a live waveform meter and an in-app script
+  editor (edit/save the prompt list stored in the bucket).
+- **Train** (`train.html`) - live fine-tune status and playable samples written by Colab.
+- **Speak** (`speak.html`) - type text, the current cloned voice speaks it; download the WAV.
+
+## Training on Colab
+
+Fine-tuning runs on a free Colab GPU via `training/finetune.ipynb`, using presigned URLs so no
+bucket key ever reaches Colab. Full steps and placeholders to confirm: [`training/README.md`](training/README.md).
+
+## Environment variables
+
+| Variable | Notes |
+|---|---|
+| `STORAGE_BACKEND` | `local` (default) or `s3` |
+| `VOICE_PASSPHRASE` | secret; required when `s3` |
+| `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION` | required when `s3` |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | secrets; required when `s3` |
+| `CORS_ORIGIN` | exact Vercel origin |
+| `LOCAL_STORAGE_ROOT` | local mode data dir (default `./data`) |
+| `PORT` | set by Render |
+| `KEEPALIVE_PEERS` | comma-separated base URLs of the other backends (`sync: false`) |
+| `KEEPALIVE_WINDOW` | default `09:00-17:00` |
+| `KEEPALIVE_TZ` | default `Africa/Johannesburg` |
+
+Vault template: the `voice-tool` template in the portfolio-secrets vault needs the new keys
+(`KEEPALIVE_PEERS`, `KEEPALIVE_WINDOW`, `KEEPALIVE_TZ`) added as `REPLACE_ME` placeholders.
+Template only - never commit real values here.
+
+## Keep-alive (free-tier hours)
+
+Render's free tier gives 750 instance-hours/month per account. Three services running only the
+09:00-17:00 window: 3 x 8h x ~31 days = ~744h, which fits. Outside the window services are left
+to sleep (the app shows an after-hours notice).
+
+- **Primary heartbeat: cron-job.org.** Create one job per backend hitting `<backend>/api/ping`
+  every 10 minutes, restricted to 09:00-17:00 Africa/Johannesburg.
+- **Fallback:** `.github/workflows/keepalive.yml` pings every 10 minutes. Set the repo variable
+  `KEEPALIVE_PEERS` (Settings > Secrets and variables > Actions > Variables) to the three
+  comma-separated backend base URLs. One dead peer does not fail the job.
+- **Alternatives:** run a single service 24/7 (~720h, fits one account), or spread services
+  across separate hosting accounts so each has its own 750h.
+
+## Licensing
+
+See [`NOTICE`](NOTICE): the base voice `en_US-hifi_tts_92-medium` is CC BY 4.0 (attribution
+required); Piper is GPL-3.0-or-later and used unmodified.

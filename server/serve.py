@@ -243,6 +243,15 @@ def auth_colab_token(account_id: str = Depends(require_account_id)):
     return {"token": token}
 
 
+@app.get("/api/voice/passphrase")
+def auth_voice_passphrase(account_id: str = Depends(require_account_id)):
+    """Lets the account's Colab notebook fetch the shared voice passphrase with
+    just its Colab token, so the user stores only COLAB_TOKEN (not the passphrase
+    too). Account token required (require_account_id rejects passphrase-only
+    callers). Never logged."""
+    return {"passphrase": get_settings().passphrase or ""}
+
+
 @app.get("/api/prompts")
 def get_prompts(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
     prompts = promptstore.load(storage, str(PROMPTS_PATH))

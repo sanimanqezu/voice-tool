@@ -73,6 +73,22 @@ def _http_post_status(url, headers, data):
         return resp.status
 
 
+def _http_get_json(url, headers):
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode())
+
+
+def fetch_passphrase(base_url, token, http_get=_http_get_json):
+    """Fetch the shared voice passphrase from the backend using the account's
+    Colab token, so the notebook never needs it stored separately. Returns the
+    passphrase string (empty if the backend has none). http_get is injectable.
+    """
+    url = base_url.rstrip("/") + "/api/voice/passphrase"
+    data = http_get(url, dict(_bearer(token)))
+    return (data.get("passphrase") or "").strip()
+
+
 def register_endpoint(base_url, token, public_url, http_post=_http_post_status):
     """Tell the backend where the live Colab voice is reachable.
 

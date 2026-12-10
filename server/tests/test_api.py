@@ -445,6 +445,21 @@ def test_colab_token_requires_account(client):
     assert client.get("/api/auth/colab-token").status_code == 401
 
 
+def test_voice_passphrase_returned_for_account(client):
+    a = acc(client, "vp@ex.com")
+    r = client.get("/api/voice/passphrase", headers=a)
+    assert r.status_code == 200
+    assert r.json() == {"passphrase": PASS}
+
+
+def test_voice_passphrase_requires_account(client):
+    # No token at all -> 401.
+    assert client.get("/api/voice/passphrase").status_code == 401
+    # Passphrase-only callers are rejected too (account token required).
+    assert client.get("/api/voice/passphrase",
+                      headers={"X-Voice-Passphrase": PASS}).status_code == 401
+
+
 # ---- Phase 3: 60-second minimum ----
 
 def test_clip_under_min_seconds_rejected_422(client, tmp_path, monkeypatch):

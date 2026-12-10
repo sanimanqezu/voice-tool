@@ -11,14 +11,14 @@ Do this once; after it, starting the voice is just "open the notebook and Run al
 1. **Save the notebook to your Drive.** Open `voice_clone.ipynb` in Google Colab once
    (File > Upload notebook, or open it from GitHub), then **File > Save a copy in Drive**.
    From now on open that Drive copy.
-2. **Add two Colab Secrets.** In Colab's left sidebar click the key icon and add:
+2. **Add one Colab Secret.** In Colab's left sidebar click the key icon and add:
    - `COLAB_TOKEN` - on the site, open the profile menu and choose "Copy Colab token"
      (valid ~180 days; refresh it when it finally expires).
-   - `VOICE_PASSPHRASE` - the same value as the backend's `VOICE_PASSPHRASE`.
 
-   Toggle "Notebook access" on for both. The notebook reads them in code - they are never
-   pasted at runtime and never committed. (If a secret is missing it falls back to a
-   one-time prompt, so the notebook still works without Secrets.)
+   Toggle "Notebook access" on. The notebook reads it in code - never pasted at runtime,
+   never committed. The voice passphrase is **fetched from the backend** using this token
+   (`GET /api/voice/passphrase`), so you never store or look it up. (If the secret is
+   missing, or the fetch fails, the notebook falls back to a one-time prompt.)
 
 The notebook carries `backend_client.py` inside itself and writes it on run, so there is
 **no second file to upload**.

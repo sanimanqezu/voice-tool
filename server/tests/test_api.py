@@ -117,6 +117,14 @@ def test_digital_silence_response_is_valid_json(client, tmp_path):
     r = post_clip(client, silence)
     assert r.status_code in (200, 422)
     assert "Infinity" not in r.text and "NaN" not in r.text
+
+
+def test_quiet_audible_clip_is_normalized_and_saved(client, tmp_path):
+    # Below the raw floor (~-51 dBFS) but clearly audible; capture-gain
+    # normalization lifts it so it saves instead of being rejected "too quiet".
+    r = post_clip(client, tone(3, amp=0.004))
+    assert r.status_code == 200, r.text
+    assert wavs(tmp_path) != []
     json.loads(r.text, parse_constant=lambda c: pytest.fail("non-finite " + c))
 
 

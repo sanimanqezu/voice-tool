@@ -8,7 +8,14 @@ from scipy.signal import resample_poly
 
 TRAINING_RATE = 24000
 CLIP_PEAK = 0.99
-MIN_RMS_DBFS = -40.0
+# A low-gain mic can record audibly yet sit well under the old -40 floor. We now
+# normalize each clip up to a healthy level before this check (see normalize()),
+# so the floor only has to catch a clip that is essentially silent.
+MIN_RMS_DBFS = -50.0
+# Capture-gain normalization: lift a quiet clip toward this peak, but never above
+# +20 dB, so a near-silent room is not blown up into loud hiss.
+TARGET_PEAK = 0.9
+MAX_GAIN = 10.0
 MIN_DURATION_S = 1.5
 # The booth records one ~1-minute passage (serve.py enforces a 60s floor). This
 # ceiling only guards against a runaway/stuck recording, so it sits well above a
@@ -54,6 +61,23 @@ def convert_clip(samples: np.ndarray, src_rate: int) -> tuple[bytes, bytes]:
     mono = _to_mono(samples)
     training = resample_poly(mono, TRAINING_RATE, src_rate)
     return _wav_bytes(training, TRAINING_RATE), _wav_bytes(mono, src_rate)
+
+
+def normalize(samples: np.ndarray) -> tuple[np.ndarray, float]:
+    """Boost a quiet capture by a single, non-pumping gain so a low-gain mic still
+    clears the quality floor. Unlike browser auto-gain this is applied once to the
+    whole clip, so it does not pump the level and keeps the voice consistent for
+    cloning. Boost only, never attenuate, so genuine ADC clipping is still caught
+    downstream. Returns (scaled_samples, gain_applied); gain is 1.0 when unchanged.
+    """
+    x = np.asarray(samples, dtype=np.float32)
+    peak = float(np.max(np.abs(x))) if x.size else 0.0
+    if peak <= 0.0:
+        return x, 1.0
+    gain = min(MAX_GAIN, TARGET_PEAK / peak)
+    if gain <= 1.0:
+        return x, 1.0
+    return (x * gain).astype(np.float32), gain
 
 
 def noise_floor_rms(samples: np.ndarray) -> float:

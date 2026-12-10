@@ -306,7 +306,12 @@ async def post_clip(
             content={"reason": f"recording must be at least {MIN_CLIP_SECONDS} seconds"},
         )
     with _write_lock:
-        q = audio.check_quality(samples, src_rate, noise_rms)
+        # Lift a quiet, low-gain capture to a healthy level before judging it, so
+        # an audible-but-quiet read is not rejected as "too quiet". The noise
+        # reference is scaled by the same gain to keep the SNR check honest.
+        samples, gain = audio.normalize(samples)
+        scaled_noise = noise_rms * gain if noise_rms else noise_rms
+        q = audio.check_quality(samples, src_rate, scaled_noise)
         if q.hard_reject:
             return JSONResponse(
                 status_code=422, content={"reason": q.reason, "metrics": _metrics(q)}

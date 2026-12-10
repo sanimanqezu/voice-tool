@@ -3,7 +3,7 @@ import io
 import numpy as np
 import soundfile
 
-from audio import check_quality, convert_clip, noise_floor_rms
+from audio import check_quality, convert_clip, noise_floor_rms, normalize
 
 
 def tone(rate, seconds, amp, channels=None):
@@ -87,3 +87,36 @@ def test_guard_clean_snr_no_warning():
 def test_noise_floor_rms():
     x = np.full(1000, 0.01, dtype=np.float32)
     assert abs(noise_floor_rms(x) - 0.01) < 1e-6
+
+
+def test_normalize_boosts_quiet_signal():
+    y, gain = normalize(tone(48000, 1, 0.1))
+    assert gain > 1.0
+    assert abs(float(np.max(np.abs(y))) - 0.9) < 1e-3  # lifted to the target peak
+
+
+def test_normalize_caps_gain_on_near_silence():
+    y, gain = normalize(tone(48000, 1, 0.001))  # would need ~900x to hit target
+    assert gain == 10.0  # capped, not 900x
+    assert float(np.max(np.abs(y))) < 0.9
+
+
+def test_normalize_does_not_attenuate_loud_clip():
+    x = tone(48000, 1, 0.95)  # already hot - attenuating would hide ADC clipping
+    y, gain = normalize(x)
+    assert gain == 1.0
+    assert np.array_equal(y, x)
+
+
+def test_normalize_handles_silence():
+    y, gain = normalize(np.zeros(1000, dtype=np.float32))
+    assert gain == 1.0
+    assert not np.any(y)
+
+
+def test_normalized_quiet_clip_clears_quality_floor():
+    # A quiet-but-audible read fails the floor raw, but passes once normalized.
+    x = tone(48000, 2, 0.003)
+    assert check_quality(x, 48000).hard_reject  # raw: too quiet
+    y, _ = normalize(x)
+    assert check_quality(y, 48000).ok  # normalized: accepted

@@ -52,7 +52,9 @@ export function splitText(text, max = MAX_CHARS) {
 
 async function checkReady() {
   try {
-    const res = await fetch(API_BASE + '/api/voice/status');
+    window.serviceNotice && window.serviceNotice.markWaking();
+    let res;
+    try { res = await fetch(API_BASE + '/api/voice/status'); } finally { window.serviceNotice && window.serviceNotice.markAwake(); }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     ready = !!j.ready;

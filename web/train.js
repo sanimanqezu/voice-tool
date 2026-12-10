@@ -101,7 +101,9 @@ async function loadSample(name) {
 
 async function poll() {
   try {
-    const res = await fetch(API_BASE + '/api/train/status');
+    window.serviceNotice && window.serviceNotice.markWaking();
+    let res;
+    try { res = await fetch(API_BASE + '/api/train/status'); } finally { window.serviceNotice && window.serviceNotice.markAwake(); }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     render(await res.json());
   } catch (e) {

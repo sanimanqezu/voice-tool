@@ -180,7 +180,13 @@ function waveStop() {
 
 async function api(path, options = {}) {
   const headers = Object.assign({}, options.headers, { 'X-Voice-Passphrase': getPass() });
-  const res = await fetch(API_BASE + path, Object.assign({}, options, { headers }));
+  window.serviceNotice && window.serviceNotice.markWaking();
+  let res;
+  try {
+    res = await fetch(API_BASE + path, Object.assign({}, options, { headers }));
+  } finally {
+    window.serviceNotice && window.serviceNotice.markAwake();
+  }
   if (res.status === 401) {
     localStorage.removeItem(PASS_KEY);
     showGate('That passphrase did not work. Try again.');

@@ -1,0 +1,57 @@
+/* service-notice.css - self-contained, no external variables. */
+.svc-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 14px;
+  background: #fff4d6;
+  color: #3d2f00;
+  border-bottom: 1px solid #e5c76b;
+  font: 400 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  animation: svc-notice-in 0.25s ease-out;
+}
+.svc-notice__text { margin: 0; flex: 1; }
+.svc-notice__close {
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: 400 22px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.svc-notice__close:hover { background: rgba(61, 47, 0, 0.12); }
+.svc-notice__close:focus-visible { outline: 2px solid #3d2f00; outline-offset: 2px; }
+
+.svc-notice-waking {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: #1f2937;
+  color: #fff;
+  font: 400 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s;
+  pointer-events: none;
+}
+.svc-notice-waking.is-on { opacity: 1; visibility: visible; }
+
+@keyframes svc-notice-in {
+  from { opacity: 0; transform: translateY(-100%); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-notice { animation: none; }
+  .svc-notice-waking { transition: none; }
+}

@@ -34,7 +34,15 @@ fi
 
 # Write the key to a temp file, decrypt, then shred the key.
 printf '%s\n' "$AGE_KEY" > .age_key.tmp
-./.agebin/age -d -i .age_key.tmp "$ENC_FILE" > "$OUT_FILE"
+./.agebin/age -d -i .age_key.tmp "$ENC_FILE" > "$OUT_FILE.raw"
 rm -f .age_key.tmp
+
+# Normalize line endings. A vault sealed from a Windows-edited file carries CRLF,
+# and a trailing \r rides onto every value once the .env is sourced - which
+# silently breaks exact-match checks (passphrase comparison, S3 request signing).
+# Strip CR so every value is clean, whatever the source file's line endings were.
+# (Temp file, not a pipe: a pipe would hide a decryption failure from `set -e`.)
+tr -d '\r' < "$OUT_FILE.raw" > "$OUT_FILE"
+rm -f "$OUT_FILE.raw"
 
 echo "load-secrets: wrote $OUT_FILE"

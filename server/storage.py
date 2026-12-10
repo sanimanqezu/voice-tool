@@ -1,4 +1,5 @@
 """Storage abstraction: local filesystem for dev/tests, S3-compatible object storage (Backblaze B2, Cloudflare R2, etc.) for production."""
+import shutil
 from pathlib import Path
 from typing import Protocol
 
@@ -13,6 +14,8 @@ class Storage(Protocol):
     def list(self, prefix: str) -> list[str]: ...
 
     def delete(self, key: str) -> None: ...
+
+    def download_file(self, key: str, dest_path: str) -> None: ...
 
 
 class LocalStorage:
@@ -44,6 +47,14 @@ class LocalStorage:
 
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
+
+    def download_file(self, key: str, dest_path: str) -> None:
+        src = self._path(key)
+        if not src.is_file():
+            raise KeyError(key)
+        dest = Path(dest_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
 
 
 class S3Storage:
@@ -87,3 +98,11 @@ class S3Storage:
 
     def delete(self, key: str) -> None:
         self.client.delete_object(Bucket=self.bucket, Key=key)
+
+    def download_file(self, key: str, dest_path: str) -> None:
+        try:
+            self.client.download_file(self.bucket, key, dest_path)
+        except self.client.exceptions.ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                raise KeyError(key) from None
+            raise

@@ -32,6 +32,42 @@ def test_delete_removes_key(tmp_path):
     assert not s.exists("k")
 
 
+def test_download_file_writes_bytes(tmp_path):
+    s = LocalStorage(tmp_path / "root")
+    s.put("a/b.bin", b"payload")
+    dest = tmp_path / "out" / "b.bin"
+    s.download_file("a/b.bin", str(dest))
+    assert dest.read_bytes() == b"payload"
+
+
+def test_download_file_missing_raises_keyerror(tmp_path):
+    with pytest.raises(KeyError):
+        LocalStorage(tmp_path / "root").download_file("missing", str(tmp_path / "x"))
+
+
+def test_s3_download_file_delegates():
+    from unittest.mock import MagicMock
+    from storage import S3Storage
+    client = MagicMock()
+    S3Storage("bkt", client).download_file("k", "/tmp/x")
+    client.download_file.assert_called_once_with("bkt", "k", "/tmp/x")
+
+
+def test_s3_download_file_missing_raises_keyerror():
+    from unittest.mock import MagicMock
+    from storage import S3Storage
+
+    class FakeClientError(Exception):
+        def __init__(self, code):
+            self.response = {"Error": {"Code": code}}
+
+    client = MagicMock()
+    client.exceptions.ClientError = FakeClientError
+    client.download_file.side_effect = FakeClientError("404")
+    with pytest.raises(KeyError):
+        S3Storage("bkt", client).download_file("k", "/tmp/x")
+
+
 def test_get_missing_raises_keyerror(tmp_path):
     with pytest.raises(KeyError):
         LocalStorage(tmp_path).get("missing")

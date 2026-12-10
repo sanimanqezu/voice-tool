@@ -250,62 +250,84 @@ def test_cors_allows_put_preflight(tmp_path, monkeypatch):
     assert "PUT" in r.headers["access-control-allow-methods"]
 
 
-# ---- TTS endpoints ----
+# ---- voice endpoint registry + speak proxy ----
 
-def _publish_voice(root):
-    import tts
-    mk = "training/models/v1/model.onnx"
-    for k, v in ((mk, b"o"), (mk + ".json", b"{}")):
-        p = root / k
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(v)
-    (root / tts.CURRENT_KEY).write_text(
-        json.dumps({"version": "v1", "model": mk, "config": mk + ".json"})
-    )
+TUNNEL = "https://abc.trycloudflare.com"
 
 
-def test_voice_status_ungated_not_ready(client):
-    r = client.get("/api/voice/status")
-    assert r.status_code == 200 and r.json() == {"ready": False}
+def _register(client, url=TUNNEL):
+    return client.post("/api/voice/endpoint", json={"url": url}, headers=H)
 
 
-def test_voice_status_ready(client, tmp_path):
-    _publish_voice(tmp_path)
+def test_register_endpoint_requires_passphrase(client, tmp_path):
+    r = client.post("/api/voice/endpoint", json={"url": TUNNEL})
+    assert r.status_code == 401
+    assert not (tmp_path / "voice" / "endpoint.json").exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://abc.trycloudflare.com", "https://evil.example",
+     "https://abc.trycloudflare.com.evil.com", "not-a-url"],
+)
+def test_register_endpoint_rejects_bad_url(client, tmp_path, url):
+    r = client.post("/api/voice/endpoint", json={"url": url}, headers=H)
+    assert r.status_code == 422
+    assert not (tmp_path / "voice" / "endpoint.json").exists()
+
+
+def test_register_endpoint_accepts_trycloudflare(client):
+    r = _register(client)
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+
+def test_status_reflects_freshness(client, monkeypatch):
+    import serve
+    assert client.get("/api/voice/status").json() == {"ready": False}
+    monkeypatch.setattr(serve, "_now", lambda: 1000.0)
+    _register(client)
+    monkeypatch.setattr(serve, "_now", lambda: 1100.0)
     assert client.get("/api/voice/status").json() == {"ready": True}
+    monkeypatch.setattr(serve, "_now", lambda: 1400.0)
+    assert client.get("/api/voice/status").json() == {"ready": False}
 
 
 def test_speak_requires_passphrase(client):
     assert client.post("/api/speak", json={"text": "hi"}).status_code == 401
 
 
-def test_speak_not_ready_503(client):
-    r = client.post("/api/speak", json={"text": "hi"}, headers=H)
-    assert r.status_code == 503 and "reason" in r.json()
-
-
-def test_speak_bad_text_422(client, tmp_path):
-    _publish_voice(tmp_path)
+def test_speak_422_empty_and_too_long(client):
     assert client.post("/api/speak", json={"text": "  "}, headers=H).status_code == 422
     assert client.post("/api/speak", json={"text": "a" * 601}, headers=H).status_code == 422
 
 
-def test_speak_happy_path(client, tmp_path, monkeypatch):
-    import tts
-    _publish_voice(tmp_path)
-    monkeypatch.setattr(tts, "CACHE_ROOT", tmp_path / "cache")
-    monkeypatch.setattr(tts, "_default_engine", lambda text, m, c: b"RIFFfake")
+def test_speak_503_when_no_endpoint(client):
+    r = client.post("/api/speak", json={"text": "hello"}, headers=H)
+    assert r.status_code == 503 and "reason" in r.json()
+
+
+def test_speak_proxies_and_streams_wav(client, monkeypatch):
+    import serve
+    calls = []
+    monkeypatch.setattr(
+        serve, "_post_speak",
+        lambda url, text, passphrase: calls.append((url, text, passphrase)) or b"RIFFfake",
+    )
+    _register(client)
     r = client.post("/api/speak", json={"text": "hello"}, headers=H)
     assert r.status_code == 200
     assert r.headers["content-type"] == "audio/wav"
     assert r.content == b"RIFFfake"
+    assert calls == [(TUNNEL, "hello", PASS)]
 
 
-def test_speak_busy_429(client, monkeypatch):
-    import tts
+def test_speak_502_on_upstream_error(client, monkeypatch):
+    import serve
 
-    def busy(*a, **k):
-        raise tts.Busy()
+    def boom(url, text, passphrase):
+        raise RuntimeError("upstream down")
 
-    monkeypatch.setattr(tts, "synthesize", busy)
+    monkeypatch.setattr(serve, "_post_speak", boom)
+    _register(client)
     r = client.post("/api/speak", json={"text": "hello"}, headers=H)
-    assert r.status_code == 429 and "reason" in r.json()
+    assert r.status_code == 502 and "reason" in r.json()

@@ -58,7 +58,7 @@ async function checkReady() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     ready = !!j.ready;
-    els.state.textContent = ready ? 'The voice is ready.' : 'The voice is not trained yet.';
+    els.state.textContent = ready ? 'The voice is ready.' : 'Voice offline - start your Colab session to speak.';
     els.state.className = 'train-state' + (ready ? ' notice-ok' : ' notice-warn');
   } catch (e) {
     ready = false;
@@ -83,7 +83,7 @@ async function synth(text) {
   }
   if (res.status === 200) return res.arrayBuffer();
   if (res.status === 401) throw new SpeakError('That passphrase did not work. Open the booth to enter it again.');
-  if (res.status === 503) { ready = false; await checkReady(); throw new SpeakError('The voice is not trained yet.'); }
+  if (res.status === 503) { ready = false; await checkReady(); throw new SpeakError('Voice offline - start your Colab session to speak.'); }
   if (res.status === 429) throw new SpeakError('The voice is busy with another phrase. Try again in a moment.');
   if (res.status === 422) throw new SpeakError('That text is empty or too long. Add some words, or shorten it.');
   throw new SpeakError('Something went wrong (' + res.status + '). Try again.');

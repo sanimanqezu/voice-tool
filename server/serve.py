@@ -3,10 +3,13 @@ import math
 import os
 import re
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
+import httpx
 import numpy as np
 from fastapi import Body, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,9 +23,38 @@ import keepalive
 import presign
 import training_status
 import tts
+import voice_endpoint
 from auth import require_passphrase
 from config import Settings, get_settings, make_storage
 import promptstore
+
+MAX_CHARS = 600  # per /api/speak request
+_TUNNEL_SUFFIX = ".trycloudflare.com"
+
+# Indirections so tests can inject a clock and stub the upstream call.
+_now = time.time
+
+
+def _post_speak(url: str, text: str, passphrase: str) -> bytes:
+    """POST text to the live Colab endpoint; return WAV bytes. Raises on failure."""
+    resp = httpx.post(
+        url.rstrip("/") + "/speak",
+        json={"text": text},
+        headers={"X-Voice-Passphrase": passphrase},
+        timeout=httpx.Timeout(60.0, connect=10.0),
+    )
+    resp.raise_for_status()
+    return resp.content
+
+
+def _valid_endpoint_url(url: str) -> bool:
+    """Only https URLs on a cloudflared quick-tunnel host; keeps /api/speak from
+    being turned into an open proxy."""
+    try:
+        p = urlparse(url)
+    except Exception:
+        return False
+    return p.scheme == "https" and bool(p.hostname) and p.hostname.endswith(_TUNNEL_SUFFIX)
 
 HERE = Path(__file__).resolve().parent
 PROMPTS_PATH = HERE / "prompts.txt"
@@ -207,9 +239,21 @@ def train_upload_url(key: str = Body(..., embed=True), storage=Depends(get_stora
     return {"url": presign.generate_put_url(storage, key)}
 
 
+@app.post("/api/voice/endpoint", dependencies=[Depends(require_passphrase)])
+def register_voice_endpoint(body: Any = Body(...), storage=Depends(get_storage)):
+    url = body.get("url") if isinstance(body, dict) else None
+    if not isinstance(url, str) or not _valid_endpoint_url(url):
+        return JSONResponse(
+            status_code=422,
+            content={"reason": "url must be https on a *.trycloudflare.com host"},
+        )
+    voice_endpoint.register(storage, url, _now())
+    return {"ok": True}
+
+
 @app.get("/api/voice/status")
 def voice_status(storage=Depends(get_storage)):
-    return {"ready": tts.voice_ready(storage)}
+    return {"ready": voice_endpoint.live_url(storage, _now()) is not None}
 
 
 @app.post("/api/speak", dependencies=[Depends(require_passphrase)])
@@ -217,14 +261,19 @@ async def speak(body: Any = Body(...), storage=Depends(get_storage)):
     text = body.get("text") if isinstance(body, dict) else None
     if not isinstance(text, str):
         return JSONResponse(status_code=422, content={"reason": "text is required"})
+    text = text.strip()
+    if not text:
+        return JSONResponse(status_code=422, content={"reason": "text is empty"})
+    if len(text) > MAX_CHARS:
+        return JSONResponse(status_code=422, content={"reason": f"text exceeds {MAX_CHARS} characters"})
+    url = voice_endpoint.live_url(storage, _now())
+    if not url:
+        return JSONResponse(status_code=503, content={"reason": "voice offline - start your Colab session"})
+    passphrase = get_settings().passphrase or ""
     try:
-        wav = await run_in_threadpool(tts.synthesize, storage, text)
-    except tts.NotReady:
-        return JSONResponse(status_code=503, content={"reason": "voice not ready"})
-    except tts.TextError as e:
-        return JSONResponse(status_code=422, content={"reason": str(e)})
-    except tts.Busy:
-        return JSONResponse(status_code=429, content={"reason": "busy, try again"})
+        wav = await run_in_threadpool(_post_speak, url, text, passphrase)
+    except Exception:
+        return JSONResponse(status_code=502, content={"reason": "voice upstream error"})
     return Response(content=wav, media_type="audio/wav")
 
 

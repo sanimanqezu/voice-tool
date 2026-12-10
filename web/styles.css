@@ -319,6 +319,25 @@ a.menu-item { text-decoration: none; }
 .speak audio { width: 100%; }
 .train-panel[hidden] { display: none; }
 
+/* Speak page: script hint, estimate chips, reading progress */
+.speak-hint { margin: 0; color: var(--ink-soft); font-size: 0.9rem; }
+.script-meta {
+  display: flex; flex-wrap: wrap; gap: 0.4rem 0.5rem; align-items: baseline;
+  margin: 0; font-family: var(--mono); font-size: 0.8rem; color: var(--ink-soft);
+}
+.script-meta .chip {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+}
+.script-meta strong { color: var(--ink); font-weight: 600; }
+.speak-progress {
+  height: 6px; border-radius: 999px; background: var(--line); overflow: hidden;
+}
+.speak-progress > span {
+  display: block; height: 100%; width: 0%; background: var(--meter);
+  transition: width 0.2s ease;
+}
+
 /* ---------- Site header (logo + profile menu) ---------- */
 .site-header {
   max-width: 44rem;

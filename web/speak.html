@@ -47,13 +47,21 @@
     </header>
 
     <section class="train-panel" aria-labelledby="say-title">
-      <h2 id="say-title" class="train-sub">What should it say?</h2>
+      <h2 id="say-title" class="train-sub">Paste your script</h2>
       <p id="voice-state" class="train-state" role="status">Checking the voice...</p>
-      <label class="speak-label" for="phrase">Your text</label>
-      <textarea id="phrase" class="speak-text" rows="6" placeholder="Type anything and your voice will say it."></textarea>
-      <p id="count" class="notice">0 characters</p>
+      <p class="speak-hint">Your voice is live only while your Colab tab is open. Paste a script of any length - it is read start to finish in your voice.</p>
+      <label class="speak-label" for="phrase">Your script</label>
+      <textarea id="phrase" class="speak-text" rows="8" placeholder="Paste or write your script here, and your cloned voice will read it from start to finish."></textarea>
+      <p id="count" class="script-meta" aria-live="polite">
+        <span class="chip"><strong id="est-words">0</strong> words</span>
+        <span class="chip">~<strong id="est-time">0:00</strong></span>
+        <span class="chip"><strong id="est-parts">0</strong> parts</span>
+      </p>
       <div class="actions">
-        <button id="speak-btn" class="btn btn-primary" type="button" disabled>Speak</button>
+        <button id="speak-btn" class="btn btn-primary" type="button" disabled>Read in my voice</button>
+      </div>
+      <div id="progress" class="speak-progress" role="progressbar" aria-label="Reading progress" hidden>
+        <span id="progress-bar"></span>
       </div>
       <p id="speak-msg" class="notice" role="status" aria-live="polite"></p>
     </section>
@@ -62,7 +70,7 @@
       <h2 id="out-title" class="train-sub">Result</h2>
       <canvas id="wave" class="wave" role="img" aria-label="Waveform of the spoken audio"></canvas>
       <audio id="player" controls aria-label="Spoken audio"></audio>
-      <p><a id="download" class="btn btn-ghost" download="my-voice.wav" href="#">Download WAV</a></p>
+      <p><a id="download" class="btn btn-ghost" download="my-script.wav" href="#">Download WAV</a></p>
     </section>
   </main>
 

@@ -1,13 +1,16 @@
 import { API_BASE } from './config.js';
 import { authHeader, getToken, me, signOut } from './auth.js';
 import { initHeader } from './profile-menu.js';
+import { splitText, estimateScript, formatDuration } from './script-util.js';
 
 const MAX_CHARS = 600;               // server limit per request
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  state: $('voice-state'), phrase: $('phrase'), count: $('count'),
+  state: $('voice-state'), phrase: $('phrase'),
+  estWords: $('est-words'), estTime: $('est-time'), estParts: $('est-parts'),
   btn: $('speak-btn'), msg: $('speak-msg'), out: $('out'),
+  progress: $('progress'), progressBar: $('progress-bar'),
   wave: $('wave'), player: $('player'), dl: $('download'),
 };
 
@@ -21,32 +24,22 @@ function setMsg(text, kind) {
 }
 
 function refresh() {
-  els.btn.disabled = !ready || busy;
-  els.btn.textContent = busy ? 'Speaking...' : 'Speak';
-  els.count.textContent = els.phrase.value.length + ' characters';
+  els.btn.disabled = !ready || busy || !els.phrase.value.trim();
+  els.btn.textContent = busy ? 'Reading...' : 'Read in my voice';
+  const e = estimateScript(els.phrase.value, MAX_CHARS);
+  els.estWords.textContent = e.words;
+  els.estTime.textContent = formatDuration(e.seconds);
+  els.estParts.textContent = e.parts;
 }
 
-/* Split on sentence ends, pack into chunks <= max, hard-split oversize sentences. */
-export function splitText(text, max = MAX_CHARS) {
-  text = text.trim();
-  if (!text) return [];
-  const sentences = text.match(/[^.!?\n]+[.!?]*["')\]]*\s*|\n+/g) || [text];
-  const chunks = [];
-  let cur = '';
-  const flush = () => { if (cur.trim()) chunks.push(cur.trim()); cur = ''; };
-  for (let s of sentences) {
-    while (s.length > max) {
-      let cut = s.lastIndexOf(' ', max);
-      if (cut < max * 0.5) cut = max;
-      flush();
-      chunks.push(s.slice(0, cut).trim());
-      s = s.slice(cut);
-    }
-    if ((cur + s).length > max) flush();
-    cur += s;
-  }
-  flush();
-  return chunks.filter(Boolean);
+function showProgress(done, total) {
+  els.progress.hidden = false;
+  els.progressBar.style.width = (total ? Math.round((done / total) * 100) : 0) + '%';
+}
+
+function hideProgress() {
+  els.progress.hidden = true;
+  els.progressBar.style.width = '0%';
 }
 
 async function checkReady() {
@@ -149,28 +142,31 @@ function setOutput(blob, samples) {
 
 async function onSpeak() {
   if (busy || !ready) return;
-  const chunks = splitText(els.phrase.value);
-  if (!chunks.length) { setMsg('Type something for the voice to say.', 'warn'); return; }
+  const chunks = splitText(els.phrase.value, MAX_CHARS);
+  if (!chunks.length) { setMsg('Paste a script for your voice to read.', 'warn'); return; }
   busy = true;
   refresh();
+  showProgress(0, chunks.length);
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   try {
     const buffers = [];
     for (let i = 0; i < chunks.length; i++) {
-      setMsg(chunks.length > 1 ? `Speaking part ${i + 1} of ${chunks.length}...` : 'Speaking...');
+      setMsg(chunks.length > 1 ? `Reading part ${i + 1} of ${chunks.length}...` : 'Reading...');
       const wav = await synth(chunks[i]);
       try { buffers.push(await ctx.decodeAudioData(wav)); }
       catch (e) { throw new SpeakError('The audio came back in a form this browser could not read.'); }
+      showProgress(i + 1, chunks.length);
     }
     const { samples, rate } = stitch(buffers);
     setOutput(encodeWav(samples, rate), samples);
-    setMsg('Done.', 'ok');
+    setMsg(chunks.length > 1 ? 'Done - your voice read the whole script.' : 'Done.', 'ok');
     els.player.play().catch(() => {});
   } catch (e) {
     setMsg(e instanceof SpeakError ? e.message : 'Could not reach the server.', 'error');
   } finally {
     ctx.close().catch(() => {});
     busy = false;
+    hideProgress();
     refresh();
   }
 }

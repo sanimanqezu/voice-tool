@@ -1,0 +1,9 @@
+{
+  "name": "voice-booth-web",
+  "private": true,
+  "type": "module",
+  "description": "Static frontend (vanilla ES modules). Not built - Vercel serves as-is (buildCommand null). package.json only marks ES module semantics for Node-based unit tests.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

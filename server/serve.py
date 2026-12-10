@@ -4,6 +4,7 @@ import re
 import threading
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from fastapi import Body, Depends, FastAPI, Request
@@ -17,7 +18,7 @@ import presign
 import training_status
 from auth import require_passphrase
 from config import Settings, get_settings, make_storage
-from prompts import load_prompts
+import promptstore
 
 HERE = Path(__file__).resolve().parent
 PROMPTS_PATH = HERE / "prompts.txt"
@@ -34,7 +35,7 @@ if _cors_origin:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[_cors_origin],
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT"],
         allow_headers=["X-Voice-Passphrase", "Content-Type"],
         expose_headers=["Content-Disposition"],
     )
@@ -76,14 +77,26 @@ def health():
 
 
 @app.get("/api/prompts", dependencies=[Depends(require_passphrase)])
-def get_prompts():
-    prompts = load_prompts(str(PROMPTS_PATH))
+def get_prompts(storage=Depends(get_storage)):
+    prompts = promptstore.load(storage, str(PROMPTS_PATH))
+    return {"prompts": prompts, "total": len(prompts)}
+
+
+@app.put("/api/prompts", dependencies=[Depends(require_passphrase)])
+def put_prompts(body: Any = Body(...), storage=Depends(get_storage)):
+    lines = body.get("prompts") if isinstance(body, dict) else body
+    if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
+        return JSONResponse(
+            status_code=422, content={"reason": "body must be a list of strings"}
+        )
+    with _write_lock:
+        prompts = promptstore.save(storage, lines)
     return {"prompts": prompts, "total": len(prompts)}
 
 
 @app.get("/api/progress", dependencies=[Depends(require_passphrase)])
 def get_progress(storage=Depends(get_storage)):
-    prompts = load_prompts(str(PROMPTS_PATH))
+    prompts = promptstore.load(storage, str(PROMPTS_PATH))
     progress = dataset.load_progress(storage)
     return {
         "next_index": dataset.resume_index(prompts, progress),

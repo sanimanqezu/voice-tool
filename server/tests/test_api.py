@@ -196,3 +196,49 @@ def test_upload_url_ok(client, monkeypatch):
     monkeypatch.setattr(presign, "generate_put_url", lambda storage, key, expires=900: "https://fake/" + key)
     r = client.post("/api/train/upload-url", json={"key": "training/status.json"}, headers=H)
     assert r.status_code == 200 and r.json() == {"url": "https://fake/training/status.json"}
+
+
+# ---- prompt store endpoints ----
+
+def test_put_prompts_requires_passphrase(client):
+    assert client.put("/api/prompts", json={"prompts": ["x"]}).status_code == 401
+
+
+def test_put_prompts_cleans_and_get_matches(client):
+    r = client.put("/api/prompts", json={"prompts": ["Call R50 now!", "a|b", "  "]}, headers=H)
+    assert r.status_code == 200
+    assert r.json() == {"prompts": ["Call fifty rand now!", "a b"], "total": 2}
+    assert client.get("/api/prompts", headers=H).json() == r.json()
+
+
+def test_put_prompts_accepts_bare_list(client):
+    r = client.put("/api/prompts", json=["One.", "Two."], headers=H)
+    assert r.json() == {"prompts": ["One.", "Two."], "total": 2}
+
+
+def test_put_prompts_bad_body_422(client):
+    assert client.put("/api/prompts", json={"prompts": "nope"}, headers=H).status_code == 422
+    assert client.put("/api/prompts", json={"x": 1}, headers=H).status_code == 422
+
+
+def test_progress_uses_stored_prompts(client):
+    client.put("/api/prompts", json={"prompts": ["One.", "Two."]}, headers=H)
+    p = client.get("/api/progress", headers=H).json()
+    assert p["total"] == 2 and p["next_index"] == 0
+
+
+def test_cors_allows_put_preflight(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOICE_PASSPHRASE", PASS)
+    monkeypatch.setenv("LOCAL_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setenv("CORS_ORIGIN", "https://ok.example")
+    import importlib
+    import serve
+    importlib.reload(serve)
+    c = TestClient(serve.app)
+    r = c.options("/api/prompts", headers={
+        "Origin": "https://ok.example",
+        "Access-Control-Request-Method": "PUT",
+        "Access-Control-Request-Headers": "X-Voice-Passphrase",
+    })
+    assert r.status_code == 200
+    assert "PUT" in r.headers["access-control-allow-methods"]

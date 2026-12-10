@@ -12,6 +12,51 @@ import urllib.request
 from pathlib import Path
 
 
+def build_reference(pairs, read_audio, ref_seconds=15.0):
+    """Build a short F5-TTS reference from recorded clips.
+
+    F5-TTS clones best from a SHORT reference (~10-15s); a longer one degrades
+    the voice. The booth now records one ~1-minute passage, so concatenating
+    everything would overshoot. This concatenates the clips in order, trims to
+    the first `ref_seconds`, and keeps a proportional, word-boundary transcript
+    prefix so `ref_text` still matches the (shortened) reference audio.
+
+    pairs:      list of (clip_name, transcript) in record order.
+    read_audio: read_audio(clip_name) -> (samples_1d_float32, sample_rate).
+    Returns (reference_samples, sample_rate, ref_text).
+    """
+    import numpy as np
+
+    if not pairs:
+        raise ValueError("no clips found - record your passage in the booth first")
+
+    audio_parts, texts, sr = [], [], None
+    for name, text in pairs:
+        data, rate = read_audio(name)
+        data = np.asarray(data, dtype=np.float32)
+        if data.ndim > 1:
+            data = data.mean(axis=1)
+        if sr is None:
+            sr = rate
+        elif rate != sr:
+            raise RuntimeError("clip sample rates differ")
+        audio_parts.append(data)
+        if text:
+            texts.append(text)
+
+    reference = np.concatenate(audio_parts)
+    full_text = " ".join(texts)
+
+    limit = int(ref_seconds * sr)
+    if len(reference) <= limit:
+        return reference, sr, full_text
+
+    words = full_text.split()
+    frac = limit / len(reference)
+    keep = max(1, round(len(words) * frac))
+    return reference[:limit], sr, " ".join(words[:keep])
+
+
 def _bearer(token):
     return {"Authorization": "Bearer " + token}
 

@@ -1,7 +1,7 @@
 # Voice clone on Colab (short sample)
 
 Brings your cloned voice online with F5-TTS on a free Colab GPU. No training, no model
-upload: you record 5 short sentences in the booth once, and this notebook uses them as a
+upload: you record one short passage in the booth once, and this notebook uses it as a
 reference to speak any text in your voice for as long as the Colab tab stays open.
 
 ## Run all
@@ -23,7 +23,9 @@ notebook outside the repo, upload `backend_client.py` to the Colab file pane fir
 ## What the notebook does
 
 - Downloads your clips from `GET /api/download` (scoped to your account via the Colab token)
-  and concatenates the high-fidelity masters into one `reference.wav` plus the matching transcript.
+  and builds a short (~15s) `reference.wav` from the high-fidelity masters, with a matching
+  transcript prefix (`build_reference` in `backend_client.py`). F5-TTS clones best from a
+  short reference, so the long passage is trimmed automatically.
 - Loads F5-TTS and serves a passphrase-gated `POST /speak {text} -> audio/wav`.
 - Opens a free cloudflared quick tunnel (no account) and calls
   `backend_client.register_endpoint(...)` to tell the backend its public `*.trycloudflare.com`
@@ -38,8 +40,9 @@ online/offline (a registration older than 5 minutes counts as offline).
 - The site's Speak page flips to "The voice is ready" within a few seconds.
 - Typing a sentence and pressing Speak returns audio in your voice.
 
-If the voice sounds off, keep the reference under ~15s: slice the clips to the first one or
-two sentences (keeping audio and transcript in sync) and re-run the reference cell.
+The reference is trimmed to ~15s automatically. If the voice sounds off, re-record the
+passage more clearly in the booth, or lower `ref_seconds` in the reference cell (cell 6)
+and re-run it.
 
 ## Migrating pre-accounts data (one-time)
 

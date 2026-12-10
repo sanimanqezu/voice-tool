@@ -62,3 +62,19 @@ def test_public_strips_secrets(storage):
     assert "scrypt_n" not in acct
     full = accounts.load(storage)[0]
     assert "pw_hash" in full and "pw_salt" in full  # stored record keeps the secret fields
+
+
+def test_verify_unknown_email_still_hashes(storage, monkeypatch):
+    # Constant-time login: an unknown email must still run scrypt, so timing
+    # does not reveal which emails are registered.
+    accounts.create(storage, "real@ex.com", "pw", "Real", None, max_accounts=5, now=1.0)
+    calls = {"n": 0}
+    real = accounts.hashlib.scrypt
+
+    def counting(*a, **k):
+        calls["n"] += 1
+        return real(*a, **k)
+
+    monkeypatch.setattr(accounts.hashlib, "scrypt", counting)
+    assert accounts.verify(storage, "nobody@ex.com", "whatever") is None
+    assert calls["n"] >= 1

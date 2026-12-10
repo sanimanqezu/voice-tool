@@ -453,3 +453,51 @@ def test_clip_at_or_over_min_seconds_accepted(client, monkeypatch):
     monkeypatch.setattr(serve, "MIN_CLIP_SECONDS", 2)
     r = post_clip(client, tone(3))  # 3s >= 2s floor
     assert r.status_code == 200, r.text
+
+
+def test_clip_full_passage_length_accepted(client, monkeypatch):
+    # The booth now records one ~1-minute passage. A 65s clip is over the 60s
+    # floor and must also clear the quality ceiling (the old 15s cap would kill it).
+    import serve
+    monkeypatch.setattr(serve, "MIN_CLIP_SECONDS", 60)
+    r = post_clip(client, tone(65))
+    assert r.status_code == 200, r.text
+
+
+def test_concurrent_signups_both_persist(client, tmp_path):
+    # Sign-up is a read-modify-write of accounts/index.json; without a lock two
+    # concurrent sign-ups can clobber each other (lost account) or exceed the cap.
+    # Call the route directly in two threads: TestClient serializes requests
+    # through its portal and would hide the race.
+    import threading
+    import serve
+    import accounts as accts_mod
+    from storage import LocalStorage
+
+    storage = LocalStorage(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+    orig_save = accts_mod._save
+
+    def slow_save(st, records):
+        started.set()
+        release.wait(3)
+        return orig_save(st, records)
+
+    accts_mod._save = slow_save
+    try:
+        def do(email):
+            serve.auth_signup({"email": email, "password": "hunter2", "name": "X"}, storage)
+
+        a = threading.Thread(target=do, args=("one@ex.com",))
+        a.start()
+        assert started.wait(3)  # first signup is mid-save, holding the lock if one exists
+        b = threading.Thread(target=do, args=("two@ex.com",))
+        b.start()
+        release.set()
+        a.join(5)
+        b.join(5)
+    finally:
+        accts_mod._save = orig_save
+    emails = {r["email"] for r in accts_mod.load(storage)}
+    assert emails == {"one@ex.com", "two@ex.com"}, "a signup was clobbered by a concurrent one"

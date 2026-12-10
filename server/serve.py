@@ -141,15 +141,18 @@ def auth_signup(body: Any = Body(...), storage=Depends(get_storage)):
     if not isinstance(body, dict):
         return JSONResponse(status_code=422, content={"reason": "invalid body"})
     try:
-        acct = accounts.create(
-            storage,
-            body.get("email", ""),
-            body.get("password", ""),
-            body.get("name", ""),
-            body.get("phone"),
-            max_accounts=s.max_accounts,
-            now=_now(),
-        )
+        # Serialize the index read-modify-write so concurrent sign-ups cannot
+        # clobber each other or slip past the cap (runs in a threadpool).
+        with _write_lock:
+            acct = accounts.create(
+                storage,
+                body.get("email", ""),
+                body.get("password", ""),
+                body.get("name", ""),
+                body.get("phone"),
+                max_accounts=s.max_accounts,
+                now=_now(),
+            )
     except accounts.EmailTaken:
         return JSONResponse(status_code=409, content={"reason": "that email already has an account"})
     except accounts.CapReached:

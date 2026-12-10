@@ -50,7 +50,8 @@ def test_guard_rejects_too_short():
 
 
 def test_guard_rejects_too_long():
-    r = check_quality(tone(48000, 16.0, 0.5), 48000)
+    # A runaway recording past the 5-minute ceiling (tiny rate keeps the array small).
+    r = check_quality(tone(100, 301, 0.5), 100)
     assert r.hard_reject and r.reason
 
 
@@ -65,8 +66,9 @@ def test_guard_accepts_good_clip():
 
 def test_guard_boundaries():
     assert check_quality(tone(48000, 1.5, 0.5), 48000).ok
-    assert check_quality(tone(48000, 15.0, 0.5), 48000).ok
-    assert check_quality(tone(48000, 3, 0.99), 48000).hard_reject
+    assert check_quality(tone(1000, 65, 0.5), 1000).ok  # a full ~1-minute passage
+    assert check_quality(tone(100, 301, 0.5), 100).hard_reject  # runaway
+    assert check_quality(tone(48000, 3, 0.99), 48000).hard_reject  # clipping
 
 
 def test_guard_noise_is_warning_not_reject():

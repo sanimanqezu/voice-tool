@@ -10,7 +10,10 @@ TRAINING_RATE = 24000
 CLIP_PEAK = 0.99
 MIN_RMS_DBFS = -40.0
 MIN_DURATION_S = 1.5
-MAX_DURATION_S = 15.0
+# The booth records one ~1-minute passage (serve.py enforces a 60s floor). This
+# ceiling only guards against a runaway/stuck recording, so it sits well above a
+# slow full read.
+MAX_DURATION_S = 300.0
 MIN_SNR_DB = 15.0
 
 
@@ -72,7 +75,7 @@ def check_quality(
     if duration_s < MIN_DURATION_S:
         reason = "Too short - record at least 1.5 seconds."
     elif duration_s > MAX_DURATION_S:
-        reason = "Too long - keep each clip under 15 seconds."
+        reason = "Too long - keep the recording under 5 minutes."
     elif peak >= CLIP_PEAK:
         reason = "Clipping - you were too loud. Move back from the mic and retry."
     elif rms_dbfs < MIN_RMS_DBFS:

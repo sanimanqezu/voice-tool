@@ -100,6 +100,9 @@ def verify(storage, email: str, password: str) -> dict | None:
             if hmac.compare_digest(calc.hex(), r["pw_hash"]):
                 return public(r)
             return None
+    # Unknown email: still run scrypt against a throwaway salt so login timing
+    # does not reveal which emails are registered (user enumeration).
+    _hash(password, b"\x00" * _SALT_BYTES)
     return None
 
 

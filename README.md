@@ -89,7 +89,7 @@ everything already tried, the licensing caveats, and a detailed build plan.
 A phone-first teleprompter that shows one prompt at a time and records clean 24 kHz mono
 WAV audio, saved with its transcript as a training pair for fine-tuning.
 
-- `server/` - FastAPI backend (`serve:app`), gated by a passphrase
+- `server/` - FastAPI backend (`serve:app`), per-account auth with signed tokens
 - `web/` - static frontend (no build step)
 
 ### Local dev
@@ -100,11 +100,12 @@ python -m venv .venv
 .venv/Scripts/activate        # Windows; on macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 set VOICE_PASSPHRASE=choose-a-passphrase    # PowerShell: $env:VOICE_PASSPHRASE="..."
+set AUTH_TOKEN_SECRET=choose-a-random-secret
 uvicorn serve:app
 ```
 
-Run uvicorn from `server/`, because `prompts.txt` and the modules resolve relative to it.
-Open the localhost URL that uvicorn prints and enter the passphrase. The backend serves
+Run uvicorn from `server/`, because the modules resolve relative to it.
+Open the localhost URL that uvicorn prints, then sign up (the first account) and log in. The backend serves
 `web/` itself, so `API_BASE` in `web/config.js` stays empty (same-origin). Clips go to the
 local storage backend by default. Run the tests with `python -m pytest -v` from `server/`.
 
@@ -144,7 +145,7 @@ Two requirements before going live:
 
 No training and no base voice. You record the 5 sentences once, then run
 `training/voice_clone.ipynb` on a free Colab GPU: it downloads your clips, runs F5-TTS behind a
-free cloudflared tunnel, and registers that tunnel URL with the backend (passphrase-gated). The
+free cloudflared tunnel, and registers that tunnel URL with the backend (using your Colab token). The
 backend's `POST /api/speak` proxies to the live Colab URL and `GET /api/voice/status` reports
 online/offline (a registration older than 5 minutes counts as offline). Keep the Colab tab open
 while you use the Speak page. Full steps: [`training/README.md`](training/README.md).
@@ -154,7 +155,9 @@ while you use the Speak page. Full steps: [`training/README.md`](training/README
 | Variable | Notes |
 |---|---|
 | `STORAGE_BACKEND` | `local` (default) or `s3` |
-| `VOICE_PASSPHRASE` | secret; required when `s3` |
+| `AUTH_TOKEN_SECRET` | secret; signs account session tokens (HMAC). Required when `s3`; the backend refuses to start without it. Rotating it logs everyone out. |
+| `MAX_ACCOUNTS` | cap on sign-ups (default `5`) |
+| `VOICE_PASSPHRASE` | secret; the backend-to-Colab machine secret for `POST /api/speak` only. Required when `s3`. |
 | `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION` | required when `s3` |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | secrets; required when `s3` |
 | `CORS_ORIGIN` | exact Vercel origin |
@@ -165,21 +168,30 @@ while you use the Speak page. Full steps: [`training/README.md`](training/README
 | `KEEPALIVE_TZ` | default `Africa/Johannesburg` |
 
 Vault template: the `voice-tool` template in the portfolio-secrets vault needs the new keys
-(`KEEPALIVE_PEERS`, `KEEPALIVE_WINDOW`, `KEEPALIVE_TZ`) added as `REPLACE_ME` placeholders.
-Template only - never commit real values here.
+(`AUTH_TOKEN_SECRET`, `KEEPALIVE_PEERS`, `KEEPALIVE_WINDOW`, `KEEPALIVE_TZ`) added as
+`REPLACE_ME` placeholders. Template only - never commit real values here.
+
+## Accounts
+
+The booth is per-account. Anyone can sign up (name, email, phone, password) until
+`MAX_ACCOUNTS` is reached; there is no shared login. Passwords are hashed with scrypt and
+accounts are stored as JSON under `accounts/index.json` in storage (no database). A
+successful sign-up or login returns a session token (HMAC-signed with `AUTH_TOKEN_SECRET`)
+that the browser keeps in `localStorage` (`voice.token`) and sends as `Authorization:
+Bearer`. Each account's recordings and cloned voice live under `accounts/<id>/`, so voices
+are never shared. The Colab notebook authenticates with a longer-lived token copied from the
+profile menu ("Copy Colab token").
 
 ## Choosing and rotating `VOICE_PASSPHRASE`
 
-`VOICE_PASSPHRASE` is the single shared secret that gates every write and every
-private read on the backend (recording uploads, dataset download, synthesis, prompt
-edits). It lives in exactly two places: the server environment and your browser
-(`localStorage` key `voice.passphrase`). It is never stored in this repo - the repo
-only knows the key exists, as `sync: false` in `render.yaml` and `REPLACE_ME` in the
-vault template.
+`VOICE_PASSPHRASE` is now only the machine secret the backend sends to the Colab `/speak`
+endpoint; user-facing writes and reads are gated by account tokens (see Accounts above). It
+lives in the server environment and in the Colab notebook config. It is never stored in this
+repo - the repo only knows the key exists, as `sync: false` in `render.yaml` and `REPLACE_ME`
+in the vault template.
 
-Because it is stored rather than typed from memory, use a long random value, not a
-memorable phrase. Generate one in your own terminal (do not paste it into logs,
-screenshots, or commits):
+Use a long random value, not a memorable phrase. Generate one in your own terminal (do not
+paste it into logs, screenshots, or commits):
 
 ```
 python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -198,12 +210,11 @@ To rotate (do this immediately if it ever leaks):
    safe to commit because it is encrypted. (To get working quickly you can instead set
    `VOICE_PASSPHRASE` directly in the Render dashboard and move it into the vault later.)
 3. Redeploy the Render service so it boots with the new value.
-4. Re-enter the new value in each browser you use: when the app prompts, or via
-   `localStorage.setItem('voice.passphrase','<new value>')` in the site's devtools
-   console, then reload. Clear the old one with `localStorage.removeItem('voice.passphrase')`.
+4. Update `PASSPHRASE` in the Colab notebook config cell to the new value and re-run it, so
+   the live `/speak` tunnel keeps matching the backend.
 
-The moment the server restarts with the new value, the old passphrase stops working
-everywhere.
+The moment the server restarts with the new value, the old passphrase stops working, and any
+Colab tunnel still on the old value is rejected at `/speak` until you update it.
 
 ## Keep-alive (free-tier hours)
 

@@ -4,21 +4,34 @@ Brings your cloned voice online with F5-TTS on a free Colab GPU. No training, no
 upload: you record one short passage in the booth once, and this notebook uses it as a
 reference to speak any text in your voice for as long as the Colab tab stays open.
 
-## Run all
+## One-time setup (so you never paste anything again)
 
-1. Record the guided sentences in the booth (the home page) while logged in. This stores
-   your clips under your own account.
-2. Open `voice_clone.ipynb` in Google Colab. Runtime > Change runtime type > GPU (T4 is fine).
-3. In cell 2, set `BACKEND_URL` to your backend's base URL and, when prompted, paste:
-   - your `COLAB_TOKEN` - on the site, open the profile menu and choose "Copy Colab token";
-     this scopes the download and registration to your account.
-   - the shared `PASSPHRASE` (the backend's `VOICE_PASSPHRASE`) - this validates the backend's
-     calls to the notebook's `/speak`. Both are entered at runtime, never committed.
-4. Runtime > Run all.
-5. Leave the tab open while you use the site's Speak page.
+Do this once; after it, starting the voice is just "open the notebook and Run all".
 
-`voice_clone.ipynb` imports `backend_client.py` (next to it in this repo). If you run the
-notebook outside the repo, upload `backend_client.py` to the Colab file pane first.
+1. **Save the notebook to your Drive.** Open `voice_clone.ipynb` in Google Colab once
+   (File > Upload notebook, or open it from GitHub), then **File > Save a copy in Drive**.
+   From now on open that Drive copy.
+2. **Add two Colab Secrets.** In Colab's left sidebar click the key icon and add:
+   - `COLAB_TOKEN` - on the site, open the profile menu and choose "Copy Colab token"
+     (valid ~180 days; refresh it when it finally expires).
+   - `VOICE_PASSPHRASE` - the same value as the backend's `VOICE_PASSPHRASE`.
+
+   Toggle "Notebook access" on for both. The notebook reads them in code - they are never
+   pasted at runtime and never committed. (If a secret is missing it falls back to a
+   one-time prompt, so the notebook still works without Secrets.)
+
+The notebook carries `backend_client.py` inside itself and writes it on run, so there is
+**no second file to upload**.
+
+## Every session after that
+
+1. Record your passage in the booth (the home page) while logged in - only needed the
+   first time, or when you want to recapture your voice. This stores your clips under your
+   own account.
+2. Open your Drive copy of `voice_clone.ipynb`. First time on a fresh runtime:
+   Runtime > Change runtime type > GPU (T4 is fine).
+3. **Runtime > Run all.** Nothing to type or upload.
+4. Leave the tab open while you use the site's Speak page.
 
 ## What the notebook does
 

@@ -143,65 +143,14 @@ def test_noise_nonpositive_src_rate_is_422(client):
     assert r.status_code == 422
 
 
-# ---- training endpoints ----
+# ---- training endpoints removed (Piper retired) ----
 
-def test_train_status_ungated(client):
-    r = client.get("/api/train/status")
-    assert r.status_code == 200 and r.json() == {"status": "idle"}
-
-
-def test_train_sample_requires_passphrase(client):
-    assert client.get("/api/train/sample/sample_step_0001.wav").status_code == 401
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["sample_step_1.wav%2F..%2Fx", "..", "sample_step_.wav", "sample_step_1.mp3",
-     "xsample_step_1.wav", "sample_step_1.wav%0A", "sample_step_a.wav"],
-)
-def test_train_sample_bad_name_never_hits_storage(client, monkeypatch, name):
-    from storage import LocalStorage
-    calls = []
-    monkeypatch.setattr(LocalStorage, "get", lambda self, key: calls.append(key) or b"")
-    r = client.get("/api/train/sample/" + name, headers=H)
-    assert r.status_code in (404, 422)
-    assert calls == []
-
-
-def test_train_sample_bad_name_is_422(client):
-    r = client.get("/api/train/sample/sample_step_1.mp3", headers=H)
-    assert r.status_code == 422
-
-
-def test_train_sample_streams(client, tmp_path):
-    p = tmp_path / "training" / "samples"
-    p.mkdir(parents=True)
-    (p / "sample_step_0040.wav").write_bytes(b"RIFFdata")
-    r = client.get("/api/train/sample/sample_step_0040.wav", headers=H)
-    assert r.status_code == 200
-    assert r.headers["content-type"] == "audio/wav"
-    assert r.content == b"RIFFdata"
-
-
-def test_train_sample_missing_404(client):
-    assert client.get("/api/train/sample/sample_step_0099.wav", headers=H).status_code == 404
-
-
-def test_upload_url_requires_passphrase(client):
-    r = client.post("/api/train/upload-url", json={"key": "training/status.json"})
-    assert r.status_code == 401
-
-
-def test_upload_url_rejects_disallowed_key(client):
-    r = client.post("/api/train/upload-url", json={"key": "dataset/x"}, headers=H)
-    assert r.status_code == 422
-
-
-def test_upload_url_ok(client, monkeypatch):
-    import presign
-    monkeypatch.setattr(presign, "generate_put_url", lambda storage, key, expires=900: "https://fake/" + key)
-    r = client.post("/api/train/upload-url", json={"key": "training/status.json"}, headers=H)
-    assert r.status_code == 200 and r.json() == {"url": "https://fake/training/status.json"}
+def test_train_routes_removed(client):
+    # The custom train routes are gone; the StaticFiles catch-all answers instead
+    # (404 for an unknown GET path, 405 for a POST it will not serve).
+    assert client.get("/api/train/status").status_code == 404
+    assert client.post("/api/train/upload-url", json={"key": "training/status.json"}, headers=H).status_code in (404, 405)
+    assert client.get("/api/train/sample/sample_step_0001.wav", headers=H).status_code == 404
 
 
 # ---- prompt store endpoints ----

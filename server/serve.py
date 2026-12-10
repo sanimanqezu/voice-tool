@@ -1,7 +1,6 @@
 """FastAPI app: prompts, clips, progress, download. Run: uvicorn serve:app"""
 import math
 import os
-import re
 import threading
 import time
 from functools import lru_cache
@@ -20,9 +19,6 @@ from fastapi.staticfiles import StaticFiles
 import audio
 import dataset
 import keepalive
-import presign
-import training_status
-import tts
 import voice_endpoint
 from auth import require_passphrase
 from config import Settings, get_settings, make_storage
@@ -211,32 +207,6 @@ def download(storage=Depends(get_storage)):
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="voice-dataset.zip"'},
     )
-
-
-_SAMPLE_RE = re.compile(r"sample_step_\d+\.wav")
-
-
-@app.get("/api/train/status")
-def train_status(storage=Depends(get_storage)):
-    return training_status.read_status(storage)
-
-
-@app.get("/api/train/sample/{name}", dependencies=[Depends(require_passphrase)])
-def train_sample(name: str, storage=Depends(get_storage)):
-    if not _SAMPLE_RE.fullmatch(name):
-        return JSONResponse(status_code=422, content={"reason": "invalid sample name"})
-    try:
-        data = storage.get("training/samples/" + name)
-    except KeyError:
-        return JSONResponse(status_code=404, content={"reason": "sample not found"})
-    return StreamingResponse(iter([data]), media_type="audio/wav")
-
-
-@app.post("/api/train/upload-url", dependencies=[Depends(require_passphrase)])
-def train_upload_url(key: str = Body(..., embed=True), storage=Depends(get_storage)):
-    if not presign.is_allowed_upload_key(key):
-        return JSONResponse(status_code=422, content={"reason": "key not allowed"})
-    return {"url": presign.generate_put_url(storage, key)}
 
 
 @app.post("/api/voice/endpoint", dependencies=[Depends(require_passphrase)])

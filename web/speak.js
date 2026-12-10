@@ -1,6 +1,6 @@
 import { API_BASE } from './config.js';
 
-const PASS_KEY = 'voice.passphrase'; // same key app.js and train.js use
+const PASS_KEY = 'voice.passphrase'; // same key app.js uses
 const MAX_CHARS = 600;               // server limit per request
 
 const $ = (id) => document.getElementById(id);

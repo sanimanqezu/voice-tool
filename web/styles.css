@@ -194,6 +194,18 @@ input[type="password"] {
 
 .readout { display: flex; align-items: center; gap: 1rem; }
 
+.wave {
+  display: block;
+  width: 100%;
+  height: 4rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--meter); /* canvas strokes read this */
+}
+
+.wave.is-live { color: var(--live); }
+
 .meter {
   flex: 1;
   height: 0.75rem;

@@ -88,6 +88,90 @@ function setMeter(rms, live) {
 
 function resetMeter() { setMeter(0, false); }
 
+// ---------- live waveform ----------
+
+const wave = {
+  canvas: $('wave'),
+  cols: 160, // peak columns kept (scrolls right to left)
+  peaks: [],
+  rafId: 0,
+  pending: 0, // max peak since last column was pushed
+  lastPush: 0,
+  reduced: window.matchMedia('(prefers-reduced-motion: reduce)'),
+};
+
+function waveSize() {
+  const c = wave.canvas;
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(c.clientWidth * dpr));
+  const h = Math.max(1, Math.round(c.clientHeight * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  return { w, h, ctx: c.getContext('2d') };
+}
+
+function waveDraw() {
+  const { w, h, ctx } = waveSize();
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = getComputedStyle(wave.canvas).color;
+  const mid = h / 2;
+  if (wave.reduced.matches) {
+    // Static level bar: no scrolling, redrawn only when a new level arrives.
+    const level = Math.min(1, Math.sqrt(wave.peaks.length ? wave.peaks[wave.peaks.length - 1] : 0) * 1.4);
+    const bar = Math.max(2, level * (w - 4));
+    ctx.fillRect(2, mid - h * 0.1, bar, h * 0.2);
+    return;
+  }
+  const colW = w / wave.cols;
+  const start = wave.cols - wave.peaks.length;
+  for (let i = 0; i < wave.peaks.length; i++) {
+    const amp = Math.min(1, Math.sqrt(wave.peaks[i]) * 1.4);
+    const bh = Math.max(2, amp * h * 0.9);
+    ctx.fillRect((start + i) * colW, mid - bh / 2, Math.max(1, colW - 1), bh);
+  }
+}
+
+function waveTick(now) {
+  if (now - wave.lastPush >= 33) { // ~30 columns per second
+    wave.peaks.push(wave.pending);
+    if (wave.peaks.length > wave.cols) wave.peaks.shift();
+    wave.pending = 0;
+    wave.lastPush = now;
+  }
+  waveDraw();
+  wave.rafId = requestAnimationFrame(waveTick);
+}
+
+function waveFrame(samples) {
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.abs(samples[i]);
+    if (v > peak) peak = v;
+  }
+  if (wave.reduced.matches) {
+    wave.peaks = [peak];
+    waveDraw();
+  } else if (peak > wave.pending) {
+    wave.pending = peak;
+  }
+}
+
+function waveStart(rec) {
+  waveStop();
+  wave.canvas.classList.add('is-live');
+  rec.onframe(waveFrame);
+  if (!wave.reduced.matches) wave.rafId = requestAnimationFrame(waveTick);
+  else waveDraw();
+}
+
+function waveStop() {
+  if (wave.rafId) { cancelAnimationFrame(wave.rafId); wave.rafId = 0; }
+  wave.peaks = [];
+  wave.pending = 0;
+  wave.canvas.classList.remove('is-live');
+  const { w, h, ctx } = waveSize();
+  ctx.clearRect(0, 0, w, h);
+}
+
 // ---------- API ----------
 
 async function api(path, options = {}) {
@@ -286,6 +370,7 @@ async function onRecord() {
     setMessage(micError(err), 'warn');
     return;
   }
+  waveStart(rec);
   app.startedAt = performance.now();
   els.timer.textContent = '0:00';
   app.timerId = setInterval(() => {
@@ -299,6 +384,8 @@ async function onStop() {
   app.timerId = null;
   const rec = app.rec;
   const take = rec.stop();
+  rec.onframe(null);
+  waveStop();
   resetMeter();
   if (!take.samples.length) {
     app.rec = null;
@@ -397,10 +484,12 @@ function backToReview(text, kind) {
 
 function teardownRecorder() {
   if (app.timerId) { clearInterval(app.timerId); app.timerId = null; }
+  waveStop();
   const rec = app.rec;
   app.rec = null;
   if (rec) {
     rec.onlevel(null);
+    rec.onframe(null);
     rec.stopPlayback();
     rec.stop(); // releases mic if still open; harmless otherwise
   }

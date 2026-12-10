@@ -17,6 +17,7 @@ export class Recorder {
     this._sink = null;
     this._chunks = [];
     this._levelCb = null;
+    this._frameCb = null;
     this._playCtx = null;
     this._playSource = null;
   }
@@ -24,6 +25,11 @@ export class Recorder {
   /** Register a callback receiving the current RMS level (0..1). */
   onlevel(cb) {
     this._levelCb = typeof cb === 'function' ? cb : null;
+  }
+
+  /** Register a callback receiving each captured frame (Float32Array) for drawing. Read-only. */
+  onframe(cb) {
+    this._frameCb = typeof cb === 'function' ? cb : null;
   }
 
   /** Create/resume the context, open the mic, begin capture. Gesture-safe. */
@@ -71,6 +77,7 @@ export class Recorder {
         if (!msg) return;
         if (msg.type === 'frame') {
           this._chunks.push(msg.samples);
+          if (this._frameCb) this._frameCb(msg.samples);
         } else if (msg.type === 'level' && this._levelCb) {
           this._levelCb(msg.rms);
         }

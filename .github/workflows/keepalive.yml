@@ -3,7 +3,10 @@
 name: keepalive
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # Cron is UTC. 7-14 UTC = ~09:00-17:00 SAST (Africa/Johannesburg is UTC+2, no DST).
+    # Keep it inside the warm window so services can cold-start after hours and stay
+    # within the 750h/month free budget.
+    - cron: "*/10 7-14 * * *"
   workflow_dispatch:
 permissions: {}
 jobs:

@@ -171,8 +171,10 @@ Render's free tier gives 750 instance-hours/month per account. Three services ru
 to sleep (the app shows an after-hours notice).
 
 - **Primary heartbeat: cron-job.org.** Create one job per backend hitting `<backend>/api/ping`
-  every 10 minutes, restricted to 09:00-17:00 Africa/Johannesburg.
-- **Fallback:** `.github/workflows/keepalive.yml` pings every 10 minutes. Set the repo variable
+  every 10 minutes, restricted to 09:00-17:00 Africa/Johannesburg. It MUST run only inside that
+  window, not 24/7: an all-day heartbeat keeps every service warm (~2232h for three) and blows
+  the 750h budget.
+- **Fallback:** `.github/workflows/keepalive.yml` pings every 10 minutes, already restricted to the window in UTC (`7-14`). Set the repo variable
   `KEEPALIVE_PEERS` (Settings > Secrets and variables > Actions > Variables) to the three
   comma-separated backend base URLs. One dead peer does not fail the job.
 - **Alternatives:** run a single service 24/7 (~720h, fits one account), or spread services

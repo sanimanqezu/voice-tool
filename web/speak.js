@@ -1,14 +1,15 @@
 import { API_BASE } from './config.js';
 import { authHeader, getToken, me, signOut } from './auth.js';
 import { initHeader } from './profile-menu.js';
-import { splitText, estimateScript, formatDuration } from './script-util.js';
+import { splitText, estimateScript, formatDuration, plural } from './script-util.js';
 
 const MAX_CHARS = 600;               // server limit per request
 
 const $ = (id) => document.getElementById(id);
 const els = {
   state: $('voice-state'), phrase: $('phrase'),
-  estWords: $('est-words'), estTime: $('est-time'), estParts: $('est-parts'),
+  estWords: $('est-words'), estWordsU: $('est-words-u'),
+  estTime: $('est-time'), estParts: $('est-parts'), estPartsU: $('est-parts-u'),
   btn: $('speak-btn'), msg: $('speak-msg'), out: $('out'),
   progress: $('progress'), progressBar: $('progress-bar'),
   wave: $('wave'), player: $('player'), dl: $('download'),
@@ -28,8 +29,10 @@ function refresh() {
   els.btn.textContent = busy ? 'Reading...' : 'Read in my voice';
   const e = estimateScript(els.phrase.value, MAX_CHARS);
   els.estWords.textContent = e.words;
+  els.estWordsU.textContent = plural(e.words, 'word');
   els.estTime.textContent = formatDuration(e.seconds);
   els.estParts.textContent = e.parts;
+  els.estPartsU.textContent = plural(e.parts, 'part');
 }
 
 function showProgress(done, total) {

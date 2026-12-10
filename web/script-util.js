@@ -38,6 +38,11 @@ export function estimateScript(text, max = 600) {
   };
 }
 
+/** "1 part" / "2 parts" - pick the right noun form for a count. */
+export function plural(n, singular, pluralForm = singular + 's') {
+  return n === 1 ? singular : pluralForm;
+}
+
 /** "1:05" / "0:48" from seconds, for display. */
 export function formatDuration(seconds) {
   seconds = Math.max(0, Math.round(seconds));

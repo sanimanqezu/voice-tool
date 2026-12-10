@@ -348,6 +348,14 @@ a.menu-item { text-decoration: none; }
   align-items: center;
   justify-content: space-between;
 }
+.site-nav { display: flex; gap: 0.25rem; }
+.site-nav a {
+  text-decoration: none; color: var(--ink-soft); font-weight: 600;
+  font-size: 0.95rem; line-height: 1; padding: 0.4rem 0.8rem; border-radius: 999px;
+}
+.site-nav a:hover { color: var(--ink); background: var(--bg); }
+.site-nav a[aria-current="page"] { color: var(--action-ink); background: var(--action); }
+
 .brand { display: inline-flex; align-items: center; gap: 0.6rem; text-decoration: none; color: var(--ink); }
 .brand-mark { display: block; border-radius: 8px; }
 .brand-word { font-family: var(--display); font-weight: 700; font-size: 1.15rem; letter-spacing: -0.01em; }

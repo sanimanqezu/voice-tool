@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitText, estimateScript } from './script-util.js';
+import { splitText, estimateScript, plural } from './script-util.js';
+
+test('plural: singular for 1, plural otherwise', () => {
+  assert.equal(plural(1, 'part'), 'part');
+  assert.equal(plural(2, 'part'), 'parts');
+  assert.equal(plural(0, 'part'), 'parts');
+  assert.equal(plural(1, 'word'), 'word');
+  assert.equal(plural(3, 'word'), 'words');
+});
 
 test('splitText: empty is no chunks', () => {
   assert.deepEqual(splitText(''), []);

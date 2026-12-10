@@ -24,6 +24,10 @@
       </svg>
       <span class="brand-word">Voice Booth</span>
     </a>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="index.html">Booth</a>
+      <a href="speak.html" aria-current="page">Speak</a>
+    </nav>
     <div class="profile">
       <button type="button" class="profile-btn" data-profile-btn aria-haspopup="true" aria-expanded="false" aria-controls="profile-menu-speak">
         <span class="avatar" data-avatar aria-hidden="true"></span>
@@ -53,9 +57,9 @@
       <label class="speak-label" for="phrase">Your script</label>
       <textarea id="phrase" class="speak-text" rows="8" placeholder="Paste or write your script here, and your cloned voice will read it from start to finish."></textarea>
       <p id="count" class="script-meta" aria-live="polite">
-        <span class="chip"><strong id="est-words">0</strong> words</span>
+        <span class="chip"><strong id="est-words">0</strong> <span id="est-words-u">words</span></span>
         <span class="chip">~<strong id="est-time">0:00</strong></span>
-        <span class="chip"><strong id="est-parts">0</strong> parts</span>
+        <span class="chip"><strong id="est-parts">0</strong> <span id="est-parts-u">parts</span></span>
       </p>
       <div class="actions">
         <button id="speak-btn" class="btn btn-primary" type="button" disabled>Read in my voice</button>

@@ -1,38 +1,44 @@
-# Voice fine-tune on Colab
+# Voice clone on Colab (short sample)
 
-Fine-tunes a Piper TTS model on the dataset recorded in the app, on a free Colab GPU.
+Brings your cloned voice online with F5-TTS on a free Colab GPU. No training, no model
+upload: you record 5 short sentences in the booth once, and this notebook uses them as a
+reference to speak any text in your voice for as long as the Colab tab stays open.
 
 ## Run all
 
-1. Open `finetune.ipynb` in Google Colab. Runtime > Change runtime type > T4 GPU.
-2. Fill the form fields in the first code cell (entered at runtime, never committed):
-   - `BACKEND_URL` - your backend's base URL
-   - `PASSPHRASE` - the app passphrase
-   - optional: `TOTAL_EPOCHS`, `SAMPLE_EVERY_EPOCHS`, `VERSION`
-3. Runtime > Run all.
+1. Record the 5 guided sentences in the booth (the home page). This stores your clips.
+2. Open `voice_clone.ipynb` in Google Colab. Runtime > Change runtime type > GPU (T4 is fine).
+3. In cell 2, set `BACKEND_URL` to your backend's base URL and, when prompted, paste the
+   `PASSPHRASE` (entered at runtime, never committed).
+4. Runtime > Run all.
+5. Leave the tab open while you use the site's Speak page.
 
-The notebook holds no Backblaze key. It downloads the dataset from `GET /api/download` and
-uploads status, samples and the model through short-lived presigned URLs from
-`POST /api/train/upload-url`, using `backend_client.py`. Keys written: `training/status.json`,
-`training/samples/sample_step_NNNN.wav`, `training/models/<version>/model.onnx(.json)`, then
-`training/current.json` last (so the pointer never names missing objects).
+`voice_clone.ipynb` imports `backend_client.py` (next to it in this repo). If you run the
+notebook outside the repo, upload `backend_client.py` to the Colab file pane first.
 
-Resume: the backend's upload allow-list has no checkpoint key, so checkpoints are NOT stored in B2.
-A re-run inside the same Colab session resumes from the newest local checkpoint; a dropped session
-restarts from the base checkpoint.
+## What the notebook does
 
-## Placeholders to confirm before first run
+- Downloads your clips from `GET /api/download` (passphrase-gated) and concatenates the
+  high-fidelity masters into one `reference.wav` plus the matching transcript.
+- Loads F5-TTS and serves a passphrase-gated `POST /speak {text} -> audio/wav`.
+- Opens a free cloudflared quick tunnel (no account) and calls
+  `backend_client.register_endpoint(...)` to tell the backend its public `*.trycloudflare.com`
+  URL. It re-registers every ~120s (heartbeat).
 
-- `PIPER_COMMIT` (pinned Piper training commit SHA)
-- `BASE_CKPT_URL` (exact URL of the `en_US-hifi_tts_92-medium` checkpoint)
-- `BACKEND_CLIENT_URL` (where Colab fetches `backend_client.py`; or upload it to the Colab file pane)
-- Assumed dataset zip layout: LJSpeech (`metadata.csv` + `wavs/`)
+The backend's `POST /api/speak` proxies text to this live URL; `GET /api/voice/status` reports
+online/offline (a registration older than 5 minutes counts as offline).
+
+## Verify
+
+- The tunnel cell prints a `trycloudflare.com` URL and `register -> 200`.
+- The site's Speak page flips to "The voice is ready" within a few seconds.
+- Typing a sentence and pressing Speak returns audio in your voice.
+
+If the voice sounds off, keep the reference under ~15s: slice the clips to the first one or
+two sentences (keeping audio and transcript in sync) and re-run the reference cell.
 
 ## Licenses
 
-- Piper is GPL-3.0-or-later and is used unmodified.
-- The base checkpoint `en_US-hifi_tts_92-medium` is CC BY 4.0 and REQUIRES attribution. Keep this
-  NOTICE with any distribution: "Voice fine-tuned from the en_US-hifi_tts_92-medium checkpoint
-  (Hi-Fi TTS, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), via Piper."
-- The resulting voice is Sanele's own recording-derived voice and is his to use commercially,
-  provided the base checkpoint's CC-BY attribution is kept.
+- F5-TTS runs only in Colab; the backend stays CPU-only with no ML inference dependencies.
+- The cloned voice is derived from your own recordings and is yours to use.
+- See F5-TTS's own license and model card for its terms; keep the project `NOTICE` current.

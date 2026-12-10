@@ -1,24 +1,21 @@
 voice-tool - third-party attribution
 
-BASE VOICE
-This project's cloned voice is fine-tuned from the Piper voice checkpoint
-"en_US-hifi_tts_92-medium".
+CLONED VOICE
+This project no longer fine-tunes or ships a base voice. Your cloned voice is
+produced at runtime by F5-TTS using your own recordings (the 5 short sentences
+captured in the booth) as the reference. The resulting voice is derived from
+your own recordings and is yours.
 
-  Dataset: Hi-Fi Multi-Speaker English TTS Dataset (NVIDIA Corporation)
-  License: Creative Commons Attribution 4.0 International (CC BY 4.0)
-           https://creativecommons.org/licenses/by/4.0/
-  Required attribution (as stated on the voice's model card):
-    Bakhturina, Lavrukhin, Ginsburg and Zhang, "Hi-Fi Multi-Speaker English
-    TTS Dataset", Interspeech 2021. https://arxiv.org/abs/2104.01497
-  Model card (verified 2026-12-10):
-    https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/hifi_tts_92/medium/MODEL_CARD
+F5-TTS
+F5-TTS (https://github.com/SWivid/F5-TTS) provides the cloning engine and the
+default pretrained checkpoint, and runs only in the Colab notebook
+(training/voice_clone.ipynb) - never on the backend.
 
-Suggested credit line: "Voice fine-tuned from the en_US-hifi_tts_92-medium
-checkpoint (Hi-Fi TTS, CC BY 4.0), via Piper."
-
-Changes: the checkpoint was fine-tuned on the owner's own voice recordings.
-Re-check the model card before any commercial release in case it has changed.
-
-PIPER
-Piper TTS (https://github.com/rhasspy/piper) is licensed GPL-3.0-or-later and
-is used unmodified, as a library/tool.
+  IMPORTANT - verify before any commercial use:
+  The F5-TTS source code and its default pretrained model weights are released
+  under their own licenses, and the default checkpoint is trained on a dataset
+  whose terms may restrict commercial use. Check the F5-TTS repository LICENSE
+  and the model card for the exact checkpoint you load, and confirm its terms
+  (and swap to a commercially licensed checkpoint if required) before shipping
+  this commercially. Do not assume the default checkpoint is free for commercial
+  use.

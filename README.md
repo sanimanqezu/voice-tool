@@ -135,15 +135,19 @@ Two requirements before going live:
 
 ## Pages
 
-- **Record** (`index.html`) - teleprompter with a live waveform meter and an in-app script
-  editor (edit/save the prompt list stored in the bucket).
-- **Train** (`train.html`) - live fine-tune status and playable samples written by Colab.
-- **Speak** (`speak.html`) - type text, the current cloned voice speaks it; download the WAV.
+- **Record** (`index.html`) - a short guided read: 5 sentences (~40s) that capture your
+  voice, with a live waveform meter and an in-app script editor.
+- **Speak** (`speak.html`) - type text, your cloned voice speaks it; download the WAV. Shows
+  online/offline depending on whether a Colab session is live.
 
-## Training on Colab
+## Bringing the voice online (Colab)
 
-Fine-tuning runs on a free Colab GPU via `training/finetune.ipynb`, using presigned URLs so no
-bucket key ever reaches Colab. Full steps and placeholders to confirm: [`training/README.md`](training/README.md).
+No training and no base voice. You record the 5 sentences once, then run
+`training/voice_clone.ipynb` on a free Colab GPU: it downloads your clips, runs F5-TTS behind a
+free cloudflared tunnel, and registers that tunnel URL with the backend (passphrase-gated). The
+backend's `POST /api/speak` proxies to the live Colab URL and `GET /api/voice/status` reports
+online/offline (a registration older than 5 minutes counts as offline). Keep the Colab tab open
+while you use the Speak page. Full steps: [`training/README.md`](training/README.md).
 
 ## Environment variables
 
@@ -221,5 +225,6 @@ after-hours notice).
 
 ## Licensing
 
-See [`NOTICE`](NOTICE): the base voice `en_US-hifi_tts_92-medium` is CC BY 4.0 (attribution
-required); Piper is GPL-3.0-or-later and used unmodified.
+See [`NOTICE`](NOTICE): the voice is cloned from your own recordings by F5-TTS (Colab only).
+Verify the F5-TTS code and checkpoint licenses before any commercial use - do not assume the
+default checkpoint is free for commercial use.

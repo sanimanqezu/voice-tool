@@ -1,22 +1,15 @@
 """Colab-side client for the voice backend. Holds NO Backblaze key.
 
-Talks only to the backend (passphrase header) and uploads via the short-lived
-presigned PUT URLs the backend issues. Every key used here must be in the
-backend's allow-list (see server/presign.py).
+Talks only to the backend with the passphrase header: downloads the recorded
+reference clips (via the backend's /api/download zip) and registers the live
+Colab tunnel URL so the site's /api/speak can proxy to it.
 """
 import json
 import shutil
-import time
 import urllib.request
 from pathlib import Path
 
 PASSPHRASE_HEADER = "X-Voice-Passphrase"
-
-
-def _urllib_request(method, url, headers=None, data=None):
-    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        return resp.read()
 
 
 def _urllib_download(url, headers, dest_path):
@@ -25,36 +18,29 @@ def _urllib_download(url, headers, dest_path):
         shutil.copyfileobj(resp, out)
 
 
+def _http_post_status(url, headers, data):
+    req = urllib.request.Request(url, data=data, method="POST", headers=headers or {})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.status
+
+
+def register_endpoint(base_url, passphrase, public_url, http_post=_http_post_status):
+    """Tell the backend where the live Colab voice is reachable.
+
+    POSTs {"url": public_url} to <base_url>/api/voice/endpoint with the
+    passphrase header and returns the HTTP status. http_post is injectable.
+    """
+    url = base_url.rstrip("/") + "/api/voice/endpoint"
+    headers = {PASSPHRASE_HEADER: passphrase, "Content-Type": "application/json"}
+    data = json.dumps({"url": public_url}).encode()
+    return http_post(url, headers, data)
+
+
 class BackendClient:
-    def __init__(self, base_url, passphrase, _request=_urllib_request, _download=_urllib_download):
+    def __init__(self, base_url, passphrase, _download=_urllib_download):
         self._base = base_url.rstrip("/")
         self._auth = {PASSPHRASE_HEADER: passphrase}
-        self._request = _request
         self._download = _download
 
     def download_dataset(self, dest_zip):
         self._download(self._base + "/api/download", dict(self._auth), str(Path(dest_zip)))
-
-    def put(self, key, data):
-        body = json.dumps({"key": key}).encode()
-        headers = {**self._auth, "Content-Type": "application/json"}
-        resp = self._request("POST", self._base + "/api/train/upload-url", headers, body)
-        url = json.loads(resp)["url"]
-        self._request("PUT", url, {}, data)
-
-    def write_status(self, status):
-        payload = {**status, "updated_at": int(time.time())}
-        self.put("training/status.json", json.dumps(payload).encode())
-
-    def publish_sample(self, step, wav_bytes):
-        name = "sample_step_%04d.wav" % int(step)
-        self.put("training/samples/" + name, wav_bytes)
-        return name
-
-    def publish_model(self, version, onnx, onnx_json):
-        base = "training/models/%s/" % version
-        self.put(base + "model.onnx", onnx)
-        self.put(base + "model.onnx.json", onnx_json)
-        # Pointer goes live only after the objects it names exist.
-        pointer = {"version": version, "model": base + "model.onnx", "config": base + "model.onnx.json"}
-        self.put("training/current.json", json.dumps(pointer).encode())

@@ -121,3 +121,9 @@ def test_zip_stream_of_empty_dataset_is_valid_zip(s):
     data = b"".join(build_zip_stream(s))
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         assert zf.namelist() == []
+
+
+@pytest.mark.parametrize("payload", [b"{not json", b"{}", b'{"next_id": 3}', b"[1, 2]", b"\xff\xfe"])
+def test_corrupt_progress_loads_as_empty(s, payload):
+    s.put("dataset/progress.json", payload)
+    assert load_progress(s) == {}

@@ -111,11 +111,13 @@ local storage backend by default. Run the tests with `python -m pytest -v` from 
 ### Deploy
 
 - **Frontend:** Vercel, static site, root directory `web/` (see `web/vercel.json`).
-- **Backend:** Render web service from `server/render.yaml`. It must run with
+- **Backend:** Render web service from `server/render.yaml`. That file is in `server/`, not the repo root, so point the Render
+  Blueprint path at `server/render.yaml` (or create the service manually with root
+  directory `server/`). It must run with
   `--workers 1`, because the clip-id save path uses a process-local lock.
 - **Storage:** a private Cloudflare R2 bucket (`STORAGE_BACKEND=r2`).
 - **Secrets:** the `voice-tool` entry in the portfolio-secrets vault holds the env vars
-  (copy `secrets/voice-tool.env.example`, fill real values, then `npm run seal`).
+  (copy `secrets/voice-tool.env.example`, fill real values, then run `npm run seal` in the portfolio-secrets vault repo, not in this repo).
   Render decrypts them at boot like the other backends.
 
 Two requirements before going live:

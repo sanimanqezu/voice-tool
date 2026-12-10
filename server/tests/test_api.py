@@ -117,3 +117,21 @@ def test_cors_only_configured_origin(tmp_path, monkeypatch):
     bad = c.get("/api/health", headers={"Origin": "https://evil.example"})
     assert ok.headers.get("access-control-allow-origin") == "https://ok.example"
     assert "access-control-allow-origin" not in bad.headers
+
+
+@pytest.mark.parametrize("bad", [0, -48000])
+def test_clips_nonpositive_src_rate_is_422_and_writes_nothing(client, tmp_path, bad):
+    r = client.post(
+        "/api/clips",
+        params={"src_rate": bad, "prompt_text": "Hello there."},
+        content=tone(1.0),
+        headers=H,
+    )
+    assert r.status_code == 422
+    assert "src_rate" in r.json()["reason"]
+    assert written(tmp_path) == []
+
+
+def test_noise_nonpositive_src_rate_is_422(client):
+    r = client.post("/api/noise", params={"src_rate": 0}, content=tone(1.0), headers=H)
+    assert r.status_code == 422

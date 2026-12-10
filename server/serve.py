@@ -89,8 +89,16 @@ def get_progress(storage=Depends(get_storage)):
     }
 
 
+def _bad_rate() -> JSONResponse:
+    return JSONResponse(
+        status_code=422, content={"reason": "src_rate must be a positive integer"}
+    )
+
+
 @app.post("/api/noise", dependencies=[Depends(require_passphrase)])
 async def post_noise(request: Request, src_rate: int):
+    if src_rate <= 0:
+        return _bad_rate()
     samples = _pcm(await request.body())
     with _write_lock:
         rms = audio.noise_floor_rms(samples)
@@ -105,6 +113,8 @@ async def post_clip(
     noise_rms: float | None = None,
     storage=Depends(get_storage),
 ):
+    if src_rate <= 0:
+        return _bad_rate()
     samples = _pcm(await request.body())
     with _write_lock:
         q = audio.check_quality(samples, src_rate, noise_rms)

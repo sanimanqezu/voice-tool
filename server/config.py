@@ -31,6 +31,18 @@ def get_settings() -> Settings:
     passphrase = env.get("VOICE_PASSPHRASE") or None
     if backend == "r2" and not passphrase:
         raise RuntimeError("VOICE_PASSPHRASE must be set when STORAGE_BACKEND=r2")
+    if backend == "r2":
+        required = {
+            "R2_BUCKET": env.get("R2_BUCKET"),
+            "R2_ENDPOINT": env.get("R2_ENDPOINT"),
+            "R2_ACCESS_KEY_ID": env.get("R2_ACCESS_KEY_ID"),
+            "R2_SECRET_ACCESS_KEY": env.get("R2_SECRET_ACCESS_KEY"),
+        }
+        missing = [k for k, v in required.items() if not v]
+        if missing:
+            raise RuntimeError(
+                "Missing required env var(s) when STORAGE_BACKEND=r2: " + ", ".join(missing)
+            )
     return Settings(
         passphrase=passphrase,
         storage_backend=backend,

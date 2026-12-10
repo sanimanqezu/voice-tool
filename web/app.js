@@ -376,7 +376,8 @@ async function onAccept() {
     app.index += 1;
     app.state = 'idle';
     enterBooth();
-    if (app.index < app.prompts.length) {
+    // setMessage writes both the booth and done-view notices, so the final clip's warning survives.
+    if (app.index < app.prompts.length || warning) {
       setMessage(warning ? 'Saved. ' + warning : 'Saved.', warning ? 'warn' : 'ok');
     }
   } else if (res.status === 422) {

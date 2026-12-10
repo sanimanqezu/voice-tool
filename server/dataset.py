@@ -37,9 +37,11 @@ def _master_key(clip_id: int) -> str:
 def _read_progress(storage: Storage) -> dict:
     try:
         raw = json.loads(storage.get(PROGRESS_KEY).decode("utf-8"))
-    except KeyError:
+        return {"next_id": raw["next_id"], "clips": raw["clips"]}
+    except (KeyError, ValueError, TypeError):
+        # Absent file, corrupt JSON (JSONDecodeError/UnicodeDecodeError are ValueErrors),
+        # or wrong shape: fall back to empty progress.
         return {"next_id": 1, "clips": {}}
-    return {"next_id": raw["next_id"], "clips": raw["clips"]}
 
 
 def load_progress(storage: Storage) -> dict[str, dict]:

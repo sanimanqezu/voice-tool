@@ -552,12 +552,13 @@ const editor = createScriptEditor({
 });
 
 async function reloadScript() {
-  try {
-    const [pr, pg] = await Promise.all([api('/api/prompts'), api('/api/progress')]);
-    if (!pr.ok || !pg.ok) return;
-    app.prompts = (await pr.json()).prompts || [];
-    app.index = (await pg.json()).next_index || 0;
-  } catch (err) { /* the editor already shows the saved list; the next boot will resync */ }
+  // Throws on failure so the editor can tell the user; never leaves a half-updated state.
+  const [pr, pg] = await Promise.all([api('/api/prompts'), api('/api/progress')]);
+  if (!pr.ok || !pg.ok) throw new Error('status ' + pr.status + '/' + pg.status);
+  const prompts = (await pr.json()).prompts || [];
+  const next = (await pg.json()).next_index || 0;
+  app.prompts = prompts;
+  app.index = next;
 }
 
 function openEditor() {

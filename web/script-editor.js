@@ -74,6 +74,7 @@ export function createScriptEditor({ root, api, isAuthError, onSaved, onClose })
 
   saveBtn.addEventListener('click', async () => {
     if (busy) return;
+    if (!lines.some((l) => l.trim())) { setStatus('Add a line first. The script cannot be empty.', 'warn'); return; }
     setBusy(true);
     setStatus('Saving.');
     try {
@@ -88,7 +89,15 @@ export function createScriptEditor({ root, api, isAuthError, onSaved, onClose })
       render();
       setStatus('Saved. ' + lines.length + (lines.length === 1 ? ' line' : ' lines') +
         ', written the way they are spoken.', 'ok');
-      if (onSaved) await onSaved(lines);
+      if (onSaved) {
+        try {
+          await onSaved(lines);
+        } catch (err) {
+          if (isAuthError(err)) return;
+          // The save itself worked; only the booth refresh failed.
+          setStatus('Saved, but the booth could not refresh. Reload the page.', 'warn');
+        }
+      }
     } catch (err) {
       if (isAuthError(err)) return;
       setStatus('The script could not be saved. Check the connection, then save again.', 'warn');

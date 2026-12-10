@@ -1,6 +1,7 @@
 // Voice booth: passphrase gate, noise calibration, teleprompter flow.
 import { Recorder } from './recorder.js';
 import { API_BASE } from './config.js';
+import { createScriptEditor } from './script-editor.js';
 
 const PASS_KEY = 'voice.passphrase';
 const NOISE_KEY = 'voice.noise_rms';
@@ -13,6 +14,7 @@ const views = {
   calibrate: $('view-calibrate'),
   booth: $('view-booth'),
   done: $('view-done'),
+  script: $('view-script'),
 };
 const els = {
   gateForm: $('gate-form'),
@@ -29,6 +31,8 @@ const els = {
   menu: $('menu'),
   skip: $('skip-listen'),
   menuDownload: $('menu-download'),
+  menuScript: $('menu-script'),
+  doneScript: $('done-script'),
   menuRecal: $('menu-recal'),
   menuLock: $('menu-lock'),
   doneDownload: $('done-download'),
@@ -532,6 +536,40 @@ els.menuLock.addEventListener('click', () => {
   localStorage.removeItem(PASS_KEY);
   showGate('');
 });
+
+// ---------- script editor ----------
+
+const editor = createScriptEditor({
+  root: views.script,
+  api,
+  isAuthError: (err) => err instanceof AuthError,
+  // Reload the list and progress so the teleprompter uses the saved script.
+  // Clips are keyed by text, so a removed line that was recorded is just skipped.
+  onSaved: async () => { await reloadScript(); },
+  onClose: () => {
+    if (app.index >= app.prompts.length) { show('done'); els.doneDownload.focus(); } else enterBooth();
+  },
+});
+
+async function reloadScript() {
+  try {
+    const [pr, pg] = await Promise.all([api('/api/prompts'), api('/api/progress')]);
+    if (!pr.ok || !pg.ok) return;
+    app.prompts = (await pr.json()).prompts || [];
+    app.index = (await pg.json()).next_index || 0;
+  } catch (err) { /* the editor already shows the saved list; the next boot will resync */ }
+}
+
+function openEditor() {
+  closeMenu();
+  teardownRecorder();
+  app.state = 'idle';
+  show('script');
+  editor.open();
+}
+
+els.menuScript.addEventListener('click', openEditor);
+els.doneScript.addEventListener('click', openEditor);
 
 // ---------- download ----------
 

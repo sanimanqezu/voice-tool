@@ -47,6 +47,7 @@
             <span>Skip listen-back</span>
           </label>
           <button id="menu-download" class="menu-item" type="button">Download dataset</button>
+          <button id="menu-script" class="menu-item" type="button">Edit script</button>
           <button id="menu-recal" class="menu-item" type="button">Measure the room again</button>
           <button id="menu-lock" class="menu-item" type="button">Lock booth</button>
         </div>
@@ -67,12 +68,33 @@
       </div>
     </section>
 
+    <!-- Script editor -->
+    <section id="view-script" class="view view-script" hidden>
+      <h1 class="title">Edit script</h1>
+      <p class="lede">These are the lines you read aloud. Numbers and symbols are saved the way they are spoken, so R50 becomes fifty rand.</p>
+      <p class="count" data-count></p>
+      <ol class="script-lines" data-lines aria-label="Script lines"></ol>
+      <div class="script-add">
+        <label class="field">
+          <span class="field-label">New line</span>
+          <input type="text" data-add-input autocomplete="off">
+        </label>
+        <button class="btn btn-ghost" type="button" data-add>Add line</button>
+      </div>
+      <p class="notice" role="status" data-status></p>
+      <div class="actions">
+        <button class="btn btn-primary" type="button" data-save>Save script</button>
+        <button class="btn btn-ghost" type="button" data-close>Back to the booth</button>
+      </div>
+    </section>
+
     <!-- Finished -->
     <section id="view-done" class="view" hidden>
       <h1 class="title">Every prompt is recorded</h1>
       <p class="lede">Download the dataset when you are ready.</p>
       <p id="done-message" class="notice" role="status"></p>
       <button id="done-download" class="btn btn-primary" type="button">Download dataset</button>
+      <button id="done-script" class="btn btn-ghost" type="button">Edit script</button>
     </section>
   </main>
 

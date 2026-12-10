@@ -264,3 +264,14 @@ input[type="password"] {
 @media (prefers-reduced-motion: reduce) {
   .btn:active:not(:disabled) { transform: none; }
 }
+
+/* Script editor */
+.view-script { justify-content: flex-start; padding-block: 1rem; }
+.script-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.script-line { display: flex; gap: 0.5rem; align-items: center; }
+.script-line input, .script-add input[type="text"] {
+  flex: 1; min-width: 0; width: 100%; min-height: 3rem; padding: 0 0.75rem;
+  font: inherit; color: var(--ink); background: var(--panel);
+  border: 2px solid var(--line); border-radius: var(--radius);
+}
+.script-add { display: flex; flex-direction: column; gap: 0.75rem; }

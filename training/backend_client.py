@@ -1,15 +1,19 @@
 """Colab-side client for the voice backend. Holds NO Backblaze key.
 
-Talks only to the backend with the passphrase header: downloads the recorded
-reference clips (via the backend's /api/download zip) and registers the live
-Colab tunnel URL so the site's /api/speak can proxy to it.
+Talks only to the backend with a per-account Colab token (Bearer): downloads
+that account's recorded reference clips (via the backend's /api/download zip)
+and registers the live Colab tunnel URL so the site's /api/speak can proxy to it.
+
+Get the token from the site: open the profile menu and choose "Copy Colab token".
 """
 import json
 import shutil
 import urllib.request
 from pathlib import Path
 
-PASSPHRASE_HEADER = "X-Voice-Passphrase"
+
+def _bearer(token):
+    return {"Authorization": "Bearer " + token}
 
 
 def _urllib_download(url, headers, dest_path):
@@ -24,22 +28,23 @@ def _http_post_status(url, headers, data):
         return resp.status
 
 
-def register_endpoint(base_url, passphrase, public_url, http_post=_http_post_status):
+def register_endpoint(base_url, token, public_url, http_post=_http_post_status):
     """Tell the backend where the live Colab voice is reachable.
 
-    POSTs {"url": public_url} to <base_url>/api/voice/endpoint with the
-    passphrase header and returns the HTTP status. http_post is injectable.
+    POSTs {"url": public_url} to <base_url>/api/voice/endpoint with the account's
+    Colab token and returns the HTTP status. http_post is injectable.
     """
     url = base_url.rstrip("/") + "/api/voice/endpoint"
-    headers = {PASSPHRASE_HEADER: passphrase, "Content-Type": "application/json"}
+    headers = dict(_bearer(token))
+    headers["Content-Type"] = "application/json"
     data = json.dumps({"url": public_url}).encode()
     return http_post(url, headers, data)
 
 
 class BackendClient:
-    def __init__(self, base_url, passphrase, _download=_urllib_download):
+    def __init__(self, base_url, token, _download=_urllib_download):
         self._base = base_url.rstrip("/")
-        self._auth = {PASSPHRASE_HEADER: passphrase}
+        self._auth = _bearer(token)
         self._download = _download
 
     def download_dataset(self, dest_zip):

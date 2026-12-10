@@ -1,5 +1,7 @@
 // Site header: logo + profile menu (initials avatar, dropdown, sign out).
 // Ported in spirit from barberflow's ProfileMenu.
+import { API_BASE } from './config.js';
+import { authHeader } from './auth.js';
 
 function initials(name, email) {
   const base = (name || email || '?').trim();
@@ -44,6 +46,24 @@ export function initHeader(account, opts = {}) {
     if (e.key === 'Escape' && !menu.hidden) { close(); btn.focus(); }
   });
   if (signOut) signOut.addEventListener('click', () => { close(); opts.onSignOut && opts.onSignOut(); });
+
+  const copyColab = header.querySelector('[data-copy-colab]');
+  if (copyColab) {
+    copyColab.addEventListener('click', async () => {
+      const label = 'Copy Colab token';
+      copyColab.textContent = 'Getting token...';
+      try {
+        const res = await fetch(API_BASE + '/api/auth/colab-token', { headers: authHeader() });
+        if (!res.ok) throw new Error('status ' + res.status);
+        const token = (await res.json()).token;
+        await navigator.clipboard.writeText(token);
+        copyColab.textContent = 'Copied to clipboard';
+      } catch (_) {
+        copyColab.textContent = 'Could not copy - try again';
+      }
+      setTimeout(() => { copyColab.textContent = label; }, 2500);
+    });
+  }
 }
 
 export function hideHeader() {

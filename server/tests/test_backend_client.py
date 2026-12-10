@@ -8,7 +8,7 @@ import backend_client  # noqa: E402
 from backend_client import BackendClient, register_endpoint  # noqa: E402
 
 
-def test_register_endpoint_posts_url_and_passphrase():
+def test_register_endpoint_sends_bearer_token():
     calls = []
 
     def stub(url, headers, data):
@@ -16,17 +16,17 @@ def test_register_endpoint_posts_url_and_passphrase():
         return 200
 
     status = register_endpoint(
-        "https://api.example/", "pw", "https://abc.trycloudflare.com", http_post=stub
+        "https://api.example/", "tok123", "https://abc.trycloudflare.com", http_post=stub
     )
     assert status == 200
     assert len(calls) == 1
     url, headers, data = calls[0]
     assert url == "https://api.example/api/voice/endpoint"
-    assert headers[backend_client.PASSPHRASE_HEADER] == "pw"
+    assert headers["Authorization"] == "Bearer tok123"
     assert json.loads(data) == {"url": "https://abc.trycloudflare.com"}
 
 
-def test_download_dataset_streams_to_file(tmp_path):
+def test_download_dataset_sends_bearer_token(tmp_path):
     calls = []
     dest = tmp_path / "d.zip"
 
@@ -34,8 +34,8 @@ def test_download_dataset_streams_to_file(tmp_path):
         calls.append((url, headers))
         Path(dest_path).write_bytes(b"ZIP")
 
-    c = BackendClient("https://api.example", "pw", _download=stream)
+    c = BackendClient("https://api.example", "tok123", _download=stream)
     c.download_dataset(dest)
     assert dest.read_bytes() == b"ZIP"
     assert calls[0][0] == "https://api.example/api/download"
-    assert calls[0][1]["X-Voice-Passphrase"] == "pw"
+    assert calls[0][1]["Authorization"] == "Bearer tok123"

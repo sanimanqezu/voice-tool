@@ -111,12 +111,20 @@ class _Sink:
 
 
 def build_zip_stream(storage: Storage, prefix: str = PREFIX) -> Iterator[bytes]:
-    """Yield a zip of the whole dataset/ tree, holding one object in memory at a time."""
+    """Yield a zip of the whole dataset/ tree, holding one object in memory at a time.
+
+    Entries are rooted at ``dataset/`` regardless of the account the data lives
+    under: the account base (e.g. ``accounts/<id>/``) is stripped so the Colab
+    notebook finds ``dataset/metadata.csv`` after extraction and the zip never
+    leaks the account id.
+    """
     sink = _Sink()
     keys = storage.list(prefix)
+    base = prefix[: -len(PREFIX)] if prefix.endswith(PREFIX) else ""
     with zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for key in keys:
-            zf.writestr(key, storage.get(key))
+            arcname = key[len(base):] if base and key.startswith(base) else key
+            zf.writestr(arcname, storage.get(key))
             chunk = sink.drain()
             if chunk:
                 yield chunk

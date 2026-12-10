@@ -139,8 +139,11 @@ def test_prefix_isolates_datasets(s):
     za = b"".join(build_zip_stream(s, prefix="accounts/a/dataset/"))
     with zipfile.ZipFile(io.BytesIO(za)) as zf:
         names = zf.namelist()
-        assert names and all(n.startswith("accounts/a/dataset/") for n in names)
-        assert not any("accounts/b" in n for n in names)
+        # Account base is stripped: the zip is rooted at dataset/ so the Colab
+        # notebook finds dataset/metadata.csv, and the account id never leaks.
+        assert names and all(n.startswith("dataset/") for n in names)
+        assert not any("accounts/" in n for n in names)
+        assert zf.read("dataset/metadata.csv") == s.get("accounts/a/dataset/metadata.csv")
         wav = [n for n in names if n.endswith("clip_0001.wav") and "wavs" in n][0]
         assert zf.read(wav) == b"A"
     assert load_progress(s) == {}  # global default untouched

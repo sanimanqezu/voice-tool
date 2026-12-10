@@ -63,7 +63,7 @@ def _post_speak(url: str, text: str, passphrase: str) -> bytes:
         url.rstrip("/") + "/speak",
         json={"text": text},
         headers={"X-Voice-Passphrase": passphrase},
-        timeout=httpx.Timeout(60.0, connect=10.0),
+        timeout=httpx.Timeout(180.0, connect=10.0),
     ) as resp:
         resp.raise_for_status()
         return _read_capped(resp.iter_bytes())
@@ -380,6 +380,15 @@ async def speak(account_id: str = Depends(require_account_id), body: Any = Body(
     passphrase = get_settings().passphrase or ""
     try:
         wav = await run_in_threadpool(_post_speak, url, text, passphrase)
+    except httpx.TimeoutException:
+        return JSONResponse(
+            status_code=504,
+            content={"reason": "voice timed out - the model was slow to start; try a shorter script, then try again"},
+        )
+    except httpx.HTTPStatusError as e:
+        return JSONResponse(status_code=502, content={"reason": f"voice upstream returned {e.response.status_code}"})
+    except httpx.RequestError:
+        return JSONResponse(status_code=502, content={"reason": "voice unreachable - is the Colab tab still open?"})
     except Exception:
         return JSONResponse(status_code=502, content={"reason": "voice upstream error"})
     return Response(content=wav, media_type="audio/wav")

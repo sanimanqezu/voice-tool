@@ -326,6 +326,50 @@ def test_speak_502_on_upstream_error(client, monkeypatch):
     assert r.status_code == 502 and "reason" in r.json()
 
 
+def test_speak_504_on_timeout(client, monkeypatch):
+    import serve
+    import httpx
+
+    def slow(url, text, passphrase):
+        raise httpx.ReadTimeout("too slow", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(serve, "_post_speak", slow)
+    _register(client)
+    r = client.post("/api/speak", json={"text": "hello"}, headers=auth_h(client))
+    assert r.status_code == 504
+    assert "reason" in r.json() and "shorter" in r.json()["reason"].lower()
+
+
+def test_speak_502_reports_upstream_status(client, monkeypatch):
+    import serve
+    import httpx
+
+    def bad_status(url, text, passphrase):
+        req = httpx.Request("POST", url)
+        resp = httpx.Response(500, request=req)
+        raise httpx.HTTPStatusError("boom", request=req, response=resp)
+
+    monkeypatch.setattr(serve, "_post_speak", bad_status)
+    _register(client)
+    r = client.post("/api/speak", json={"text": "hello"}, headers=auth_h(client))
+    assert r.status_code == 502
+    assert "500" in r.json()["reason"]
+
+
+def test_speak_502_on_unreachable(client, monkeypatch):
+    import serve
+    import httpx
+
+    def unreachable(url, text, passphrase):
+        raise httpx.ConnectError("no route", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(serve, "_post_speak", unreachable)
+    _register(client)
+    r = client.post("/api/speak", json={"text": "hello"}, headers=auth_h(client))
+    assert r.status_code == 502
+    assert "unreachable" in r.json()["reason"].lower()
+
+
 def test_read_capped_returns_body_under_cap():
     import serve
     assert serve._read_capped(iter([b"ab", b"cd"]), cap=100) == b"abcd"

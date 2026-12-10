@@ -40,6 +40,12 @@ def test_health_ok_without_passphrase(client):
     assert r.status_code == 200 and r.json() == {"status": "ok"}
 
 
+def test_ping_ungated(client):
+    r = client.get("/api/ping")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}
+
+
 def test_clips_without_passphrase_is_401_and_writes_nothing(client, tmp_path):
     r = post_clip(client, tone(3), headers={})
     assert r.status_code == 401

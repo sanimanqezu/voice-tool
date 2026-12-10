@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 import audio
 import dataset
+import keepalive
 import presign
 import training_status
 import tts
@@ -71,6 +72,9 @@ def _metrics(q: audio.QualityResult) -> dict:
 
 def _pcm(body: bytes) -> np.ndarray:
     return np.frombuffer(body[: len(body) - len(body) % 4], dtype="<f4")
+
+
+keepalive.install(app, get_settings())
 
 
 @app.get("/api/health")

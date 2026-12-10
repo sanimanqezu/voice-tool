@@ -29,6 +29,11 @@ class CapReached(Exception):
     pass
 
 
+def account_base(account_id: str) -> str:
+    """Storage prefix that namespaces everything an account owns."""
+    return "accounts/" + account_id + "/"
+
+
 def _norm_email(email: str) -> str:
     return (email or "").strip().lower()
 

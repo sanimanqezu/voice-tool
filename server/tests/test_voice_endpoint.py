@@ -30,3 +30,10 @@ def test_live_url_none_when_stale(storage):
     voice_endpoint.register(storage, "https://abc.trycloudflare.com", 1000.0)
     assert voice_endpoint.live_url(storage, 1100.0) == "https://abc.trycloudflare.com"
     assert voice_endpoint.live_url(storage, 1400.0) is None
+
+
+def test_prefix_isolates_endpoint(storage):
+    voice_endpoint.register(storage, "https://a.trycloudflare.com", 1000.0, prefix="accounts/a/")
+    assert voice_endpoint.live_url(storage, 1100.0, prefix="accounts/a/") == "https://a.trycloudflare.com"
+    assert voice_endpoint.live_url(storage, 1100.0, prefix="accounts/b/") is None
+    assert voice_endpoint.live_url(storage, 1100.0) is None  # global untouched

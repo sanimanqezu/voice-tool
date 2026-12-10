@@ -26,17 +26,17 @@ def _name(clip_id: int) -> str:
     return "clip_%04d.wav" % clip_id
 
 
-def _wav_key(clip_id: int) -> str:
-    return PREFIX + "wavs/" + _name(clip_id)
+def _wav_key(prefix: str, clip_id: int) -> str:
+    return prefix + "wavs/" + _name(clip_id)
 
 
-def _master_key(clip_id: int) -> str:
-    return PREFIX + "masters/" + _name(clip_id)
+def _master_key(prefix: str, clip_id: int) -> str:
+    return prefix + "masters/" + _name(clip_id)
 
 
-def _read_progress(storage: Storage) -> dict:
+def _read_progress(storage: Storage, prefix: str = PREFIX) -> dict:
     try:
-        raw = json.loads(storage.get(PROGRESS_KEY).decode("utf-8"))
+        raw = json.loads(storage.get(prefix + "progress.json").decode("utf-8"))
         return {"next_id": raw["next_id"], "clips": raw["clips"]}
     except (KeyError, ValueError, TypeError):
         # Absent file, corrupt JSON (JSONDecodeError/UnicodeDecodeError are ValueErrors),
@@ -44,9 +44,9 @@ def _read_progress(storage: Storage) -> dict:
         return {"next_id": 1, "clips": {}}
 
 
-def load_progress(storage: Storage) -> dict[str, dict]:
+def load_progress(storage: Storage, prefix: str = PREFIX) -> dict[str, dict]:
     """{prompt_text: {"clip_id": int, "warned": str | None}} for every recorded prompt."""
-    return _read_progress(storage)["clips"]
+    return _read_progress(storage, prefix)["clips"]
 
 
 def _metadata_bytes(clips: dict[str, dict]) -> bytes:
@@ -65,8 +65,9 @@ def save_clip(
     training_wav: bytes,
     master_wav: bytes,
     warning: str | None,
+    prefix: str = PREFIX,
 ) -> ClipRecord:
-    progress = _read_progress(storage)
+    progress = _read_progress(storage, prefix)
     clips = progress["clips"]
     if prompt_text in clips:
         clip_id = clips[prompt_text]["clip_id"]
@@ -76,10 +77,10 @@ def save_clip(
     clips[prompt_text] = {"clip_id": clip_id, "warned": warning}
 
     # Audio first, then the index files, so an interrupted save never references a missing clip.
-    storage.put(_wav_key(clip_id), training_wav)
-    storage.put(_master_key(clip_id), master_wav)
-    storage.put(METADATA_KEY, _metadata_bytes(clips))
-    storage.put(PROGRESS_KEY, json.dumps(progress, ensure_ascii=False).encode("utf-8"))
+    storage.put(_wav_key(prefix, clip_id), training_wav)
+    storage.put(_master_key(prefix, clip_id), master_wav)
+    storage.put(prefix + "metadata.csv", _metadata_bytes(clips))
+    storage.put(prefix + "progress.json", json.dumps(progress, ensure_ascii=False).encode("utf-8"))
     return ClipRecord(clip_id=clip_id, wav_path="wavs/" + _name(clip_id))
 
 
@@ -109,10 +110,10 @@ class _Sink:
         return data
 
 
-def build_zip_stream(storage: Storage) -> Iterator[bytes]:
+def build_zip_stream(storage: Storage, prefix: str = PREFIX) -> Iterator[bytes]:
     """Yield a zip of the whole dataset/ tree, holding one object in memory at a time."""
     sink = _Sink()
-    keys = storage.list(PREFIX)
+    keys = storage.list(prefix)
     with zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for key in keys:
             zf.writestr(key, storage.get(key))

@@ -127,3 +127,20 @@ def test_zip_stream_of_empty_dataset_is_valid_zip(s):
 def test_corrupt_progress_loads_as_empty(s, payload):
     s.put("dataset/progress.json", payload)
     assert load_progress(s) == {}
+
+
+def test_prefix_isolates_datasets(s):
+    import io
+    import zipfile
+    save_clip(s, "shared text", b"A", b"mA", None, prefix="accounts/a/dataset/")
+    save_clip(s, "shared text", b"B", b"mB", None, prefix="accounts/b/dataset/")
+    assert load_progress(s, prefix="accounts/a/dataset/")["shared text"]["clip_id"] == 1
+    assert load_progress(s, prefix="accounts/b/dataset/")["shared text"]["clip_id"] == 1
+    za = b"".join(build_zip_stream(s, prefix="accounts/a/dataset/"))
+    with zipfile.ZipFile(io.BytesIO(za)) as zf:
+        names = zf.namelist()
+        assert names and all(n.startswith("accounts/a/dataset/") for n in names)
+        assert not any("accounts/b" in n for n in names)
+        wav = [n for n in names if n.endswith("clip_0001.wav") and "wavs" in n][0]
+        assert zf.read(wav) == b"A"
+    assert load_progress(s) == {}  # global default untouched

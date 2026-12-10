@@ -2,9 +2,9 @@
 # Secrets are decrypted from the portfolio-secrets vault at boot: the start
 # command runs load-secrets.sh (which needs only AGE_KEY) to turn the committed,
 # encrypted server/secrets.env.age into a .env, then exports it before uvicorn.
-# You set TWO keys in the Render dashboard: AGE_KEY (decrypts the vault) and
-# CORS_ORIGIN (a public URL, set after Vercel so you need not re-seal). Everything
-# else (VOICE_PASSPHRASE, S3_*, KEEPALIVE_PEERS) comes from the vault.
+# The ONLY key you set in the Render dashboard is AGE_KEY (it decrypts the vault).
+# Everything else (VOICE_PASSPHRASE, S3_*, CORS_ORIGIN, KEEPALIVE_PEERS) comes from
+# the vault - same pattern as the other portfolio projects.
 services:
   - type: web
     name: voice-tool-api
@@ -21,13 +21,9 @@ services:
       # 3.12+. Without this, Render defaults to the newest Python and the build fails.
       - key: PYTHON_VERSION
         value: "3.11.9"
-      # The key that decrypts the vault; set it in the Render dashboard.
+      # The ONLY key you set in the Render dashboard; it decrypts the vault,
+      # which carries CORS_ORIGIN and every other secret.
       - key: AGE_KEY
-        sync: false
-      # Public frontend origin for CORS. Set in the dashboard (NOT the vault, so it
-      # can change after Vercel without a re-seal). CORS is off until this is set.
-      # It must not also live in the vault, or the vault value would override it.
-      - key: CORS_ORIGIN
         sync: false
       # Storage mode is not secret; keeps the service fail-closed (s3 requires
       # VOICE_PASSPHRASE) even if the vault step is ever skipped.

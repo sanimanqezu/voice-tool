@@ -1,4 +1,5 @@
 """Keep-alive: /api/ping plus a daytime-only peer pinger (reusable across backends)."""
+import contextlib
 import logging
 import re
 import threading
@@ -81,17 +82,17 @@ def install(app, settings) -> None:
     if not settings.keepalive_peers:
         return
 
-    state = {}
+    inner = app.router.lifespan_context
 
-    def _start():
+    @contextlib.asynccontextmanager
+    async def lifespan(a):
         stop = threading.Event()
         t = threading.Thread(target=run_loop, args=(settings, stop), daemon=True, name="keepalive")
-        state["stop"], state["thread"] = stop, t
         t.start()
+        try:
+            async with inner(a) as state:
+                yield state
+        finally:
+            stop.set()
 
-    def _stop():
-        if "stop" in state:
-            state["stop"].set()
-
-    app.add_event_handler("startup", _start)
-    app.add_event_handler("shutdown", _stop)
+    app.router.lifespan_context = lifespan

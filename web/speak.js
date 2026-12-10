@@ -1,6 +1,7 @@
 import { API_BASE } from './config.js';
+import { authHeader, getToken, me, signOut } from './auth.js';
+import { initHeader } from './profile-menu.js';
 
-const PASS_KEY = 'voice.passphrase'; // same key app.js uses
 const MAX_CHARS = 600;               // server limit per request
 
 const $ = (id) => document.getElementById(id);
@@ -13,8 +14,6 @@ const els = {
 let ready = false;
 let busy = false;
 let audioUrl = null;
-
-function getPass() { return localStorage.getItem(PASS_KEY) || ''; }
 
 function setMsg(text, kind) {
   els.msg.textContent = text;
@@ -75,14 +74,14 @@ async function synth(text) {
   try {
     res = await fetch(API_BASE + '/api/speak', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Voice-Passphrase': getPass() },
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeader()),
       body: JSON.stringify({ text }),
     });
   } catch (e) {
     throw new SpeakError('Could not reach the server.');
   }
   if (res.status === 200) return res.arrayBuffer();
-  if (res.status === 401) throw new SpeakError('That passphrase did not work. Open the booth to enter it again.');
+  if (res.status === 401) throw new SpeakError('Your session ended. Open the booth and log in again.');
   if (res.status === 503) { ready = false; await checkReady(); throw new SpeakError('Voice offline - start your Colab session to speak.'); }
   if (res.status === 429) throw new SpeakError('The voice is busy with another phrase. Try again in a moment.');
   if (res.status === 422) throw new SpeakError('That text is empty or too long. Add some words, or shorten it.');
@@ -179,6 +178,20 @@ async function onSpeak() {
 els.phrase.addEventListener('input', refresh);
 els.btn.addEventListener('click', onSpeak);
 window.addEventListener('pagehide', () => { if (audioUrl) URL.revokeObjectURL(audioUrl); });
-if (!getPass()) setMsg('Open the booth and enter your passphrase first.', 'warn');
-refresh();
-checkReady();
+
+async function initSpeak() {
+  if (!getToken()) {
+    setMsg('Open the booth and log in first.', 'warn');
+    refresh();
+    return;
+  }
+  const account = await me();
+  if (account) {
+    initHeader(account, { onSignOut: () => { signOut(); window.location.href = 'index.html'; } });
+  } else {
+    setMsg('Your session ended. Open the booth and log in again.', 'warn');
+  }
+  refresh();
+  checkReady();
+}
+initSpeak();

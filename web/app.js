@@ -1,25 +1,33 @@
-// Voice booth: passphrase gate, noise calibration, teleprompter flow.
+// Voice booth: account login, noise calibration, teleprompter flow.
 import { Recorder } from './recorder.js';
 import { API_BASE } from './config.js';
 import { createScriptEditor } from './script-editor.js';
+import { authHeader, clearToken, me, login, signup, signOut } from './auth.js';
+import { initHeader, hideHeader } from './profile-menu.js';
 
-const PASS_KEY = 'voice.passphrase';
 const NOISE_KEY = 'voice.noise_rms';
 const SKIP_KEY = 'voice.skip_listen';
 const CAL_MS = 2000;
 
 const $ = (id) => document.getElementById(id);
 const views = {
-  gate: $('view-gate'),
+  auth: $('view-auth'),
   calibrate: $('view-calibrate'),
   booth: $('view-booth'),
   done: $('view-done'),
   script: $('view-script'),
 };
 const els = {
-  gateForm: $('gate-form'),
-  gateInput: $('gate-input'),
-  gateError: $('gate-error'),
+  loginForm: $('login-form'),
+  loginEmail: $('login-email'),
+  loginPassword: $('login-password'),
+  signupForm: $('signup-form'),
+  signupName: $('signup-name'),
+  signupEmail: $('signup-email'),
+  signupPhone: $('signup-phone'),
+  signupPassword: $('signup-password'),
+  authError: $('auth-error'),
+  signupError: $('signup-error'),
   calStart: $('cal-start'),
   calStatus: $('cal-status'),
   count: $('count'),
@@ -52,6 +60,7 @@ const app = {
   noiseRms: null,
   downloading: false,
   loaded: false,
+  account: null,
 };
 
 class AuthError extends Error {}
@@ -61,8 +70,6 @@ class AuthError extends Error {}
 function show(name) {
   for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
 }
-
-function getPass() { return localStorage.getItem(PASS_KEY) || ''; }
 
 function setMessage(text, kind) {
   for (const el of [els.message, els.doneMessage]) {
@@ -179,7 +186,7 @@ function waveStop() {
 // ---------- API ----------
 
 async function api(path, options = {}) {
-  const headers = Object.assign({}, options.headers, { 'X-Voice-Passphrase': getPass() });
+  const headers = Object.assign({}, options.headers, authHeader());
   window.serviceNotice && window.serviceNotice.markWaking();
   let res;
   try {
@@ -188,39 +195,80 @@ async function api(path, options = {}) {
     window.serviceNotice && window.serviceNotice.markAwake();
   }
   if (res.status === 401) {
-    localStorage.removeItem(PASS_KEY);
-    showGate('That passphrase did not work. Try again.');
+    clearToken();
+    showAuth('Your session ended. Log in again.');
     throw new AuthError('unauthorized');
   }
   return res;
 }
 
-// ---------- gate ----------
+// ---------- auth view ----------
 
-function showGate(error) {
+function showAuth(error) {
   teardownRecorder();
   app.loaded = false;
   closeMenu();
-  show('gate');
-  els.gateError.hidden = !error;
-  els.gateError.textContent = error || '';
-  els.gateInput.value = '';
-  els.gateInput.focus();
+  hideHeader();
+  show('auth');
+  els.signupForm.hidden = true;
+  els.loginForm.hidden = false;
+  els.authError.hidden = !error;
+  els.authError.textContent = error || '';
+  els.signupError.hidden = true;
+  els.loginEmail.focus();
 }
 
-els.gateForm.addEventListener('submit', async (e) => {
+function authErrorText(status, reason) {
+  if (status === 403) return 'Sign-ups are closed right now.';
+  if (status === 409) return 'That email already has an account. Log in instead.';
+  if (status === 401) return 'Wrong email or password.';
+  if (status === 422) return 'Check your details and try again.';
+  return reason || 'Something went wrong. Try again.';
+}
+
+els.loginForm.querySelector('[data-show-signup]').addEventListener('click', () => {
+  els.loginForm.hidden = true;
+  els.signupForm.hidden = false;
+  els.signupName.focus();
+});
+els.signupForm.querySelector('[data-show-login]').addEventListener('click', () => {
+  els.signupForm.hidden = true;
+  els.loginForm.hidden = false;
+  els.loginEmail.focus();
+});
+
+els.loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const value = els.gateInput.value;
-  if (!value) return;
-  localStorage.setItem(PASS_KEY, value);
-  els.gateError.hidden = true;
-  await boot();
+  els.authError.hidden = true;
+  const r = await login(els.loginEmail.value.trim(), els.loginPassword.value);
+  if (r.ok) { app.account = r.account; await boot(); return; }
+  els.authError.hidden = false;
+  els.authError.textContent = authErrorText(r.status, r.reason);
+});
+
+els.signupForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  els.signupError.hidden = true;
+  const r = await signup({
+    name: els.signupName.value.trim(),
+    email: els.signupEmail.value.trim(),
+    phone: els.signupPhone.value.trim(),
+    password: els.signupPassword.value,
+  });
+  if (r.ok) { app.account = r.account; await boot(); return; }
+  els.signupError.hidden = false;
+  els.signupError.textContent = authErrorText(r.status, r.reason);
 });
 
 // ---------- boot ----------
 
 async function boot() {
-  if (!getPass()) { showGate(''); return; }
+  if (!app.account) {
+    const account = await me();
+    if (!account) { showAuth(''); return; }
+    app.account = account;
+  }
+  initHeader(app.account, { onSignOut: doSignOut });
   try {
     const [pr, pg] = await Promise.all([api('/api/prompts'), api('/api/progress')]);
     if (!pr.ok || !pg.ok) throw new Error('status ' + pr.status + '/' + pg.status);
@@ -230,10 +278,12 @@ async function boot() {
     app.index = progress.next_index || 0;
   } catch (err) {
     if (err instanceof AuthError) return;
-    show('gate');
-    els.gateError.hidden = false;
-    els.gateError.textContent = 'The booth could not reach the server. Check the connection, then open it again.';
-    els.gateInput.focus();
+    show('auth');
+    els.loginForm.hidden = false;
+    els.signupForm.hidden = true;
+    els.authError.hidden = false;
+    els.authError.textContent = 'The booth could not reach the server. Check the connection, then log in again.';
+    els.loginEmail.focus();
     return;
   }
   app.loaded = true;
@@ -538,10 +588,13 @@ els.menuRecal.addEventListener('click', () => {
   showCalibrate();
 });
 
-els.menuLock.addEventListener('click', () => {
-  localStorage.removeItem(PASS_KEY);
-  showGate('');
-});
+function doSignOut() {
+  signOut();
+  app.account = null;
+  showAuth('');
+}
+
+els.menuLock.addEventListener('click', doSignOut);
 
 // ---------- script editor ----------
 

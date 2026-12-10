@@ -1,0 +1,52 @@
+// Site header: logo + profile menu (initials avatar, dropdown, sign out).
+// Ported in spirit from barberflow's ProfileMenu.
+
+function initials(name, email) {
+  const base = (name || email || '?').trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
+
+// account: {name,email,phone}. opts.onSignOut: () => void.
+export function initHeader(account, opts = {}) {
+  const header = document.getElementById('site-header');
+  if (!header || !account) return;
+  header.hidden = false;
+
+  const avatar = header.querySelector('[data-avatar]');
+  const menuName = header.querySelector('[data-name]');
+  const menuEmail = header.querySelector('[data-email]');
+  const menuPhone = header.querySelector('[data-phone]');
+  const btn = header.querySelector('[data-profile-btn]');
+  const menu = header.querySelector('[data-profile-menu]');
+  const signOut = header.querySelector('[data-signout]');
+
+  if (avatar) avatar.textContent = initials(account.name, account.email);
+  if (menuName) menuName.textContent = account.name || '';
+  if (menuEmail) menuEmail.textContent = account.email || '';
+  if (menuPhone) {
+    if (account.phone) { menuPhone.textContent = account.phone; menuPhone.hidden = false; }
+    else menuPhone.hidden = true;
+  }
+
+  const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  const toggle = () => {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+  };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !menu.contains(e.target) && e.target !== btn) close();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !menu.hidden) { close(); btn.focus(); }
+  });
+  if (signOut) signOut.addEventListener('click', () => { close(); opts.onSignOut && opts.onSignOut(); });
+}
+
+export function hideHeader() {
+  const header = document.getElementById('site-header');
+  if (header) header.hidden = true;
+}

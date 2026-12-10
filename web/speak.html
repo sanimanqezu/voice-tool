@@ -12,6 +12,31 @@
   <link rel="stylesheet" href="service-notice.css">
 </head>
 <body>
+  <header id="site-header" class="site-header" hidden>
+    <a class="brand" href="index.html" aria-label="Voice Booth home">
+      <svg class="brand-mark" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="8" fill="var(--action)"></rect>
+        <g fill="var(--action-ink)">
+          <rect x="7.6" y="11" width="2.4" height="6" rx="1.2"></rect>
+          <rect x="12.8" y="7.5" width="2.4" height="13" rx="1.2"></rect>
+          <rect x="18" y="12" width="2.4" height="4" rx="1.2"></rect>
+        </g>
+      </svg>
+      <span class="brand-word">Voice Booth</span>
+    </a>
+    <div class="profile">
+      <button type="button" class="profile-btn" data-profile-btn aria-haspopup="true" aria-expanded="false" aria-controls="profile-menu-speak">
+        <span class="avatar" data-avatar aria-hidden="true"></span>
+      </button>
+      <div class="profile-menu" id="profile-menu-speak" data-profile-menu role="menu" hidden>
+        <p class="profile-name" data-name></p>
+        <p class="profile-detail" data-email></p>
+        <p class="profile-detail" data-phone hidden></p>
+        <button type="button" class="profile-signout" data-signout role="menuitem">Sign out</button>
+      </div>
+    </div>
+  </header>
+
   <main class="booth train speak">
     <header class="train-head">
       <h1 class="title">Speak</h1>
@@ -40,7 +65,11 @@
     </section>
   </main>
 
-  <footer class="attribution" style="text-align:center;font-size:.75rem;opacity:.7;padding:1rem">Your voice is cloned on your own Colab GPU with F5-TTS. See NOTICE.</footer>
+  <footer class="site-footer">
+    <span class="footer-brand">Voice Booth</span>
+    <span class="footer-note">Your voice is cloned on your own Colab GPU with F5-TTS. See NOTICE.</span>
+    <span class="footer-copy">(c) 2026 Voice Booth</span>
+  </footer>
 
   <script defer src="service-notice.js"></script>
   <script type="module" src="speak.js"></script>

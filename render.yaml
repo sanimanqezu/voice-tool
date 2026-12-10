@@ -9,6 +9,7 @@ services:
   - type: web
     name: voice-tool-api
     runtime: python
+    plan: free
     rootDir: server
     buildCommand: pip install -r requirements.txt
     # Decrypt the vault (if AGE_KEY is set), export the .env, then start.

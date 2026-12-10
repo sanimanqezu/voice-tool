@@ -14,11 +14,12 @@ S3 = {
 
 
 KEEPALIVE = ["KEEPALIVE_PEERS", "KEEPALIVE_WINDOW", "KEEPALIVE_TZ"]
+AUTH = ["AUTH_TOKEN_SECRET", "MAX_ACCOUNTS"]
 
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for k in [*S3, *KEEPALIVE]:
+    for k in [*S3, *KEEPALIVE, *AUTH]:
         monkeypatch.delenv(k, raising=False)
 
 
@@ -76,6 +77,24 @@ def test_keepalive_window_and_tz_read_from_env(monkeypatch):
     s = get_settings()
     assert s.keepalive_window == "08:30-18:00"
     assert s.keepalive_tz == "UTC"
+
+
+def test_max_accounts_defaults_to_5():
+    assert get_settings().max_accounts == 5
+
+
+def test_max_accounts_parsed_from_env(monkeypatch):
+    monkeypatch.setenv("MAX_ACCOUNTS", "3")
+    assert get_settings().max_accounts == 3
+
+
+def test_auth_token_secret_read_from_env(monkeypatch):
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "xyz")
+    assert get_settings().auth_token_secret == "xyz"
+
+
+def test_auth_token_secret_defaults_to_none():
+    assert get_settings().auth_token_secret is None
 
 
 def test_keepalive_settings_never_raise_and_do_not_need_s3(monkeypatch):

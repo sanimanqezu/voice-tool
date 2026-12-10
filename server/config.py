@@ -20,6 +20,8 @@ class Settings:
     s3_access_key_id: str | None = field(default=None, repr=False)
     s3_secret_access_key: str | None = field(default=None, repr=False)
     cors_origin: str | None = None
+    auth_token_secret: str | None = field(default=None, repr=False)
+    max_accounts: int = 5
     port: int = 8000
     keepalive_peers: tuple[str, ...] = ()
     keepalive_window: str = "09:00-17:00"
@@ -57,6 +59,8 @@ def get_settings() -> Settings:
         s3_access_key_id=env.get("S3_ACCESS_KEY_ID") or None,
         s3_secret_access_key=env.get("S3_SECRET_ACCESS_KEY") or None,
         cors_origin=env.get("CORS_ORIGIN") or None,
+        auth_token_secret=env.get("AUTH_TOKEN_SECRET") or None,
+        max_accounts=int(env.get("MAX_ACCOUNTS") or 5),
         port=int(env.get("PORT") or 8000),
         keepalive_peers=tuple(
             p.strip() for p in (env.get("KEEPALIVE_PEERS") or "").split(",") if p.strip()

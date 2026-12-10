@@ -115,7 +115,13 @@ local storage backend by default. Run the tests with `python -m pytest -v` from 
   Blueprint path at `server/render.yaml` (or create the service manually with root
   directory `server/`). It must run with
   `--workers 1`, because the clip-id save path uses a process-local lock.
-- **Storage:** a private Cloudflare R2 bucket (`STORAGE_BACKEND=r2`).
+- **Storage:** a private S3-compatible bucket (`STORAGE_BACKEND=s3`). Backblaze B2 is the
+  recommended host: 10 GB free, no card needed. Create a private bucket and an application
+  key, then set these env vars: `S3_BUCKET`, `S3_ENDPOINT` (for example
+  `https://s3.us-west-004.backblazeb2.com`), `S3_REGION`, `S3_ACCESS_KEY_ID` and
+  `S3_SECRET_ACCESS_KEY`. `S3_REGION` must match the region in the bucket's endpoint
+  (for example `us-west-004`), because request signing needs it. Any other S3-compatible
+  host (Cloudflare R2, etc.) works too by setting its endpoint and region.
 - **Secrets:** the `voice-tool` entry in the portfolio-secrets vault holds the env vars
   (copy `secrets/voice-tool.env.example`, fill real values, then run `npm run seal` in the portfolio-secrets vault repo, not in this repo).
   Render decrypts them at boot like the other backends.

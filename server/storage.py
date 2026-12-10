@@ -1,4 +1,4 @@
-"""Storage abstraction: local filesystem for dev/tests, S3 (Cloudflare R2) for production."""
+"""Storage abstraction: local filesystem for dev/tests, S3-compatible object storage (Backblaze B2, Cloudflare R2, etc.) for production."""
 from pathlib import Path
 from typing import Protocol
 
@@ -47,7 +47,7 @@ class LocalStorage:
 
 
 class S3Storage:
-    """Thin wrapper over a boto3 S3 client (pointed at the R2 endpoint in production)."""
+    """Thin wrapper over a boto3 S3 client (pointed at the S3-compatible endpoint in production)."""
 
     def __init__(self, bucket: str, client):
         self.bucket = bucket

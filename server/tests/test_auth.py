@@ -6,8 +6,8 @@ from auth import require_passphrase, verify_passphrase
 from config import get_settings, make_storage
 from storage import LocalStorage
 
-ENV = ["VOICE_PASSPHRASE", "STORAGE_BACKEND", "LOCAL_STORAGE_ROOT", "R2_ACCOUNT_ID",
-       "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_ENDPOINT",
+ENV = ["VOICE_PASSPHRASE", "STORAGE_BACKEND", "LOCAL_STORAGE_ROOT",
+       "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_BUCKET", "S3_ENDPOINT", "S3_REGION",
        "CORS_ORIGIN", "PORT"]
 
 
@@ -38,20 +38,21 @@ def test_make_storage_returns_local_by_default(tmp_path, monkeypatch):
     assert isinstance(make_storage(s), LocalStorage)
 
 
-def test_settings_r2_mode_requires_passphrase(monkeypatch):
-    monkeypatch.setenv("STORAGE_BACKEND", "r2")
+def test_settings_s3_mode_requires_passphrase(monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
     with pytest.raises(RuntimeError):
         get_settings()
 
 
-def test_make_storage_r2_builds_s3(monkeypatch):
+def test_make_storage_s3_builds_s3(monkeypatch):
     from storage import S3Storage
-    monkeypatch.setenv("STORAGE_BACKEND", "r2")
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
     monkeypatch.setenv("VOICE_PASSPHRASE", "p")
-    monkeypatch.setenv("R2_BUCKET", "b")
-    monkeypatch.setenv("R2_ENDPOINT", "https://x.r2.cloudflarestorage.com")
-    monkeypatch.setenv("R2_ACCESS_KEY_ID", "k")
-    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "v")
+    monkeypatch.setenv("S3_BUCKET", "b")
+    monkeypatch.setenv("S3_ENDPOINT", "https://s3.us-west-004.backblazeb2.com")
+    monkeypatch.setenv("S3_REGION", "us-west-004")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "k")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "v")
     assert isinstance(make_storage(get_settings()), S3Storage)
 
 

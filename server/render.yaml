@@ -12,18 +12,18 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: STORAGE_BACKEND
-        value: r2
+        value: s3
       - key: VOICE_PASSPHRASE
         sync: false
-      - key: R2_ACCOUNT_ID
+      - key: S3_BUCKET
         sync: false
-      - key: R2_ACCESS_KEY_ID
+      - key: S3_ENDPOINT
         sync: false
-      - key: R2_SECRET_ACCESS_KEY
+      - key: S3_REGION
         sync: false
-      - key: R2_BUCKET
+      - key: S3_ACCESS_KEY_ID
         sync: false
-      - key: R2_ENDPOINT
+      - key: S3_SECRET_ACCESS_KEY
         sync: false
       # Must be the exact Vercel origin, e.g. https://voice-tool.vercel.app
       - key: CORS_ORIGIN

@@ -58,7 +58,7 @@ def test_load_prompts_strips_pipe(tmp_path):
 
 def test_generated_prompts_file_is_plain_spoken_text():
     lines = load_prompts(str(PROMPTS_FILE))
-    assert len(lines) > 50
+    assert len(lines) == 5  # short guided-read capture (was a large generated dataset)
     assert PROMPTS_FILE.read_text(encoding="utf-8").count("|") == 0
     for line in lines:
         assert not re.search(r"[0-9%&/|–—£$]", line), line

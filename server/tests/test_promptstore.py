@@ -1,9 +1,19 @@
 import json
+from pathlib import Path
 
 import pytest
 
 import promptstore
 from storage import LocalStorage
+
+SHIPPED_PROMPTS = Path(__file__).resolve().parent.parent / "prompts.txt"
+
+
+def test_shipped_prompts_are_the_short_guided_read():
+    lines = SHIPPED_PROMPTS.read_text(encoding="utf-8").splitlines()
+    nonblank = [ln for ln in lines if ln.strip()]
+    assert len(nonblank) == 5
+    assert len(lines) == len(nonblank)  # no blank lines interleaved
 
 
 @pytest.fixture

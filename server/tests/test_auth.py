@@ -48,6 +48,7 @@ def test_make_storage_s3_builds_s3(monkeypatch):
     from storage import S3Storage
     monkeypatch.setenv("STORAGE_BACKEND", "s3")
     monkeypatch.setenv("VOICE_PASSPHRASE", "p")
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "ts")
     monkeypatch.setenv("S3_BUCKET", "b")
     monkeypatch.setenv("S3_ENDPOINT", "https://s3.us-west-004.backblazeb2.com")
     monkeypatch.setenv("S3_REGION", "us-west-004")

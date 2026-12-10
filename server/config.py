@@ -36,6 +36,8 @@ def get_settings() -> Settings:
     passphrase = env.get("VOICE_PASSPHRASE") or None
     if backend == "s3" and not passphrase:
         raise RuntimeError("VOICE_PASSPHRASE must be set when STORAGE_BACKEND=s3")
+    if backend == "s3" and not (env.get("AUTH_TOKEN_SECRET") or None):
+        raise RuntimeError("AUTH_TOKEN_SECRET must be set when STORAGE_BACKEND=s3")
     if backend == "s3":
         required = {
             "S3_BUCKET": env.get("S3_BUCKET"),

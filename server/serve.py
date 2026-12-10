@@ -10,19 +10,23 @@ from urllib.parse import urlparse
 
 import httpx
 import numpy as np
-from fastapi import Body, Depends, FastAPI, Request
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+import accounts
 import audio
 import dataset
 import keepalive
+import session
 import voice_endpoint
-from auth import require_passphrase
+from auth import require_passphrase, verify_passphrase
 from config import Settings, get_settings, make_storage
 import promptstore
+
+SESSION_TTL = 30 * 24 * 3600  # browser token: 30 days
 
 MAX_CHARS = 600  # per /api/speak request
 # Hard ceiling on the audio we buffer from the upstream Colab. 600 chars of speech
@@ -95,7 +99,7 @@ if _cors_origins:
         CORSMiddleware,
         allow_origins=_cors_origins,
         allow_methods=["GET", "POST", "PUT"],
-        allow_headers=["X-Voice-Passphrase", "Content-Type"],
+        allow_headers=["X-Voice-Passphrase", "Authorization", "Content-Type"],
         expose_headers=["Content-Disposition"],
     )
 
@@ -107,6 +111,73 @@ def _storage_for(settings: Settings):
 
 def get_storage(settings: Settings = Depends(get_settings)):
     return _storage_for(settings)
+
+
+def require_account(
+    authorization: str | None = Header(default=None),
+    x_voice_passphrase: str | None = Header(default=None),
+) -> str | None:
+    """Resolve the caller. A valid Bearer token -> its account id. Otherwise the
+    shared passphrase -> None (owner / global, Phase 1 transitional). Else 401.
+    Never log the token or passphrase."""
+    s = get_settings()
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+        if s.auth_token_secret:
+            account_id = session.verify(token, _now(), s.auth_token_secret)
+            if account_id is not None:
+                return account_id
+        raise HTTPException(status_code=401, detail="Invalid token")
+    if verify_passphrase(x_voice_passphrase, s):
+        return None
+    raise HTTPException(status_code=401, detail="Not authenticated")
+
+
+@app.post("/api/auth/signup")
+def auth_signup(body: Any = Body(...), storage=Depends(get_storage)):
+    s = get_settings()
+    if not isinstance(body, dict):
+        return JSONResponse(status_code=422, content={"reason": "invalid body"})
+    try:
+        acct = accounts.create(
+            storage,
+            body.get("email", ""),
+            body.get("password", ""),
+            body.get("name", ""),
+            body.get("phone"),
+            max_accounts=s.max_accounts,
+            now=_now(),
+        )
+    except accounts.EmailTaken:
+        return JSONResponse(status_code=409, content={"reason": "that email already has an account"})
+    except accounts.CapReached:
+        return JSONResponse(status_code=403, content={"reason": "sign-ups are closed"})
+    except accounts.InvalidInput:
+        return JSONResponse(status_code=422, content={"reason": "email, password and name are required"})
+    token = session.issue(acct["id"], _now(), s.auth_token_secret or "", SESSION_TTL)
+    return {"token": token, "account": acct}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: Any = Body(...), storage=Depends(get_storage)):
+    s = get_settings()
+    email = body.get("email", "") if isinstance(body, dict) else ""
+    password = body.get("password", "") if isinstance(body, dict) else ""
+    acct = accounts.verify(storage, email, password)
+    if acct is None:
+        return JSONResponse(status_code=401, content={"reason": "wrong email or password"})
+    token = session.issue(acct["id"], _now(), s.auth_token_secret or "", SESSION_TTL)
+    return {"token": token, "account": acct}
+
+
+@app.get("/api/auth/me")
+def auth_me(account_id: str | None = Depends(require_account), storage=Depends(get_storage)):
+    if account_id is None:
+        return JSONResponse(status_code=401, content={"reason": "no account"})
+    acct = accounts.get(storage, account_id)
+    if acct is None:
+        return JSONResponse(status_code=401, content={"reason": "no account"})
+    return {"account": acct}
 
 
 def _finite(x):
@@ -148,13 +219,13 @@ def version():
     }
 
 
-@app.get("/api/prompts", dependencies=[Depends(require_passphrase)])
+@app.get("/api/prompts", dependencies=[Depends(require_account)])
 def get_prompts(storage=Depends(get_storage)):
     prompts = promptstore.load(storage, str(PROMPTS_PATH))
     return {"prompts": prompts, "total": len(prompts)}
 
 
-@app.put("/api/prompts", dependencies=[Depends(require_passphrase)])
+@app.put("/api/prompts", dependencies=[Depends(require_account)])
 def put_prompts(body: Any = Body(...), storage=Depends(get_storage)):
     lines = body.get("prompts") if isinstance(body, dict) else body
     if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
@@ -166,7 +237,7 @@ def put_prompts(body: Any = Body(...), storage=Depends(get_storage)):
     return {"prompts": prompts, "total": len(prompts)}
 
 
-@app.get("/api/progress", dependencies=[Depends(require_passphrase)])
+@app.get("/api/progress", dependencies=[Depends(require_account)])
 def get_progress(storage=Depends(get_storage)):
     prompts = promptstore.load(storage, str(PROMPTS_PATH))
     progress = dataset.load_progress(storage)
@@ -183,7 +254,7 @@ def _bad_rate() -> JSONResponse:
     )
 
 
-@app.post("/api/noise", dependencies=[Depends(require_passphrase)])
+@app.post("/api/noise", dependencies=[Depends(require_account)])
 async def post_noise(request: Request, src_rate: int):
     if src_rate <= 0:
         return _bad_rate()
@@ -193,7 +264,7 @@ async def post_noise(request: Request, src_rate: int):
     return {"noise_rms": _finite(rms)}
 
 
-@app.post("/api/clips", dependencies=[Depends(require_passphrase)])
+@app.post("/api/clips", dependencies=[Depends(require_account)])
 async def post_clip(
     request: Request,
     src_rate: int,
@@ -246,7 +317,7 @@ def voice_status(storage=Depends(get_storage)):
     return {"ready": voice_endpoint.live_url(storage, _now()) is not None}
 
 
-@app.post("/api/speak", dependencies=[Depends(require_passphrase)])
+@app.post("/api/speak", dependencies=[Depends(require_account)])
 async def speak(body: Any = Body(...), storage=Depends(get_storage)):
     text = body.get("text") if isinstance(body, dict) else None
     if not isinstance(text, str):

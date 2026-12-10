@@ -5,6 +5,7 @@ from config import get_settings
 S3 = {
     "STORAGE_BACKEND": "s3",
     "VOICE_PASSPHRASE": "p",
+    "AUTH_TOKEN_SECRET": "ts",
     "S3_BUCKET": "b",
     "S3_ENDPOINT": "https://s3.us-west-004.backblazeb2.com",
     "S3_REGION": "us-west-004",
@@ -40,6 +41,14 @@ def test_s3_missing_var_raises_naming_it(monkeypatch, missing):
         if k != missing:
             monkeypatch.setenv(k, v)
     with pytest.raises(RuntimeError, match=missing):
+        get_settings()
+
+
+def test_s3_requires_auth_token_secret(monkeypatch):
+    for k, v in S3.items():
+        if k != "AUTH_TOKEN_SECRET":
+            monkeypatch.setenv(k, v)
+    with pytest.raises(RuntimeError, match="AUTH_TOKEN_SECRET"):
         get_settings()
 
 

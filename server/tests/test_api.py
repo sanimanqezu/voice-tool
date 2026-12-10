@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 PASS = "test-pass"
 H = {"X-Voice-Passphrase": PASS}
 RATE = 48000
+TOKEN_SECRET = "test-token-secret"
 
 
 @pytest.fixture
@@ -17,8 +18,25 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_BACKEND", "local")
     monkeypatch.setenv("VOICE_PASSPHRASE", PASS)
     monkeypatch.setenv("LOCAL_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", TOKEN_SECRET)
+    monkeypatch.setenv("MAX_ACCOUNTS", "5")
     import serve
     return TestClient(serve.app)
+
+
+def signup(client, email="a@ex.com", password="hunter2", name="Ada", phone=None):
+    body = {"email": email, "password": password, "name": name}
+    if phone:
+        body["phone"] = phone
+    return client.post("/api/auth/signup", json=body)
+
+
+def login(client, email="a@ex.com", password="hunter2"):
+    return client.post("/api/auth/login", json={"email": email, "password": password})
+
+
+def bearer(token):
+    return {"Authorization": "Bearer " + token}
 
 
 def tone(seconds, amp=0.3):
@@ -292,3 +310,62 @@ def test_read_capped_rejects_oversized_body():
     chunks = [b"x" * 1024] * 10  # 10 KiB over a 5 KiB cap
     with pytest.raises(serve.UpstreamTooLarge):
         serve._read_capped(iter(chunks), cap=5 * 1024)
+
+
+# ---- Phase 1: accounts ----
+
+def test_signup_then_me_roundtrips(client):
+    r = signup(client)
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+    assert r.json()["account"]["email"] == "a@ex.com"
+    assert "pw_hash" not in r.json()["account"]
+    me = client.get("/api/auth/me", headers=bearer(token))
+    assert me.status_code == 200 and me.json()["account"]["email"] == "a@ex.com"
+
+
+def test_signup_duplicate_email_409(client):
+    assert signup(client).status_code == 200
+    assert signup(client, name="Al", password="other").status_code == 409
+
+
+def test_signup_cap_reached_403(client, monkeypatch):
+    monkeypatch.setenv("MAX_ACCOUNTS", "1")
+    assert signup(client, email="u0@ex.com").status_code == 200
+    assert signup(client, email="u1@ex.com").status_code == 403
+
+
+def test_signup_invalid_422(client):
+    assert signup(client, email="").status_code == 422
+
+
+def test_login_good_and_bad(client):
+    signup(client)
+    assert login(client).status_code == 200
+    assert login(client, password="nope").status_code == 401
+    assert login(client, email="ghost@ex.com").status_code == 401
+
+
+def test_me_requires_valid_token(client):
+    signup(client)
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/auth/me", headers=bearer("garbage")).status_code == 401
+    tok = signup(client, email="b@ex.com").json()["token"]
+    payload, sig = tok.split(".", 1)
+    assert client.get("/api/auth/me", headers=bearer(payload + "." + sig[:-2] + "xx")).status_code == 401
+
+
+def test_me_rejects_expired_token(client):
+    import session
+    import time
+    tok = session.issue("acct", now=time.time() - 100000, secret=TOKEN_SECRET, ttl=1)
+    assert client.get("/api/auth/me", headers=bearer(tok)).status_code == 401
+
+
+def test_gated_endpoint_accepts_token(client):
+    token = signup(client).json()["token"]
+    assert client.get("/api/prompts", headers=bearer(token)).status_code == 200
+
+
+def test_gated_endpoint_still_accepts_passphrase(client):
+    assert client.get("/api/prompts", headers=H).status_code == 200

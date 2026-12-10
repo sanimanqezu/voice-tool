@@ -17,6 +17,10 @@ services:
     startCommand: "sh load-secrets.sh && if [ -f .env ]; then set -a; . ./.env; set +a; fi && uvicorn serve:app --host 0.0.0.0 --port $PORT --workers 1"
     healthCheckPath: /api/health
     envVars:
+      # Pin Python 3.11: piper-tts==1.2.0 -> onnxruntime==1.18.1 has no wheel for
+      # 3.12+. Without this, Render defaults to the newest Python and the build fails.
+      - key: PYTHON_VERSION
+        value: "3.11.9"
       # The key that decrypts the vault; set it in the Render dashboard.
       - key: AGE_KEY
         sync: false

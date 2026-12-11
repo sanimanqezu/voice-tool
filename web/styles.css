@@ -1,6 +1,25 @@
 /* Voice booth. Cool studio-foam grey, ink navy, one vermilion for "live".
    The prompt is the only loud thing on the screen. */
 
+/* Smooth, quiet cross-fade when moving between pages (Booth <-> Speak).
+   Cross-document View Transitions; browsers without support just navigate. */
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 240ms;
+  animation-timing-function: ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
+
 :root {
   --bg: #e9edf1;
   --panel: #f6f8fa;

@@ -1,7 +1,7 @@
 {
   "buildCommand": null,
   "outputDirectory": ".",
-  "cleanUrls": false,
+  "cleanUrls": true,
   "headers": [
     {
       "source": "/(.*)\\.js",

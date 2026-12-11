@@ -186,7 +186,7 @@ async function initSpeak() {
   }
   const account = await me();
   if (account) {
-    initHeader(account, { onSignOut: () => { signOut(); window.location.href = 'index.html'; } });
+    initHeader(account, { onSignOut: () => { signOut(); window.location.href = '/'; } });
   } else {
     setMsg('Your session ended. Open the booth and log in again.', 'warn');
   }

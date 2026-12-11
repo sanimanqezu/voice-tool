@@ -53,7 +53,11 @@
     <section class="train-panel" aria-labelledby="say-title">
       <h2 id="say-title" class="train-sub">Paste your script</h2>
       <p id="voice-state" class="train-state" role="status">Checking the voice...</p>
-      <p class="speak-hint">Your voice is live only while your Colab tab is open. Paste a script of any length - it is read start to finish in your voice.</p>
+      <div id="voice-wake" class="voice-wake" hidden>
+        <a id="wake-link" class="btn btn-primary" href="#" target="_blank" rel="noopener">Wake my voice</a>
+        <span class="voice-wake-hint">Opens your Colab notebook in a new tab. Press <strong>Runtime &rsaquo; Run all</strong>, leave that tab open, then come back here - it wakes in a minute.</span>
+      </div>
+      <p class="speak-hint">Your voice runs on your own free Colab GPU, so it is awake only while that tab is open. Paste a script of any length - it is read start to finish in your voice.</p>
       <label class="speak-label" for="phrase">Your script</label>
       <textarea id="phrase" class="speak-text" rows="8" placeholder="Paste or write your script here, and your cloned voice will read it from start to finish."></textarea>
       <p id="count" class="script-meta" aria-live="polite">

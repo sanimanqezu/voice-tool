@@ -1,4 +1,4 @@
-import { API_BASE } from './config.js';
+import { API_BASE, COLAB_NOTEBOOK_URL } from './config.js';
 import { authHeader, getToken, me, signOut } from './auth.js';
 import { initHeader } from './profile-menu.js';
 import { splitText, estimateScript, formatDuration, plural } from './script-util.js';
@@ -7,7 +7,7 @@ const MAX_CHARS = 600;               // server limit per request
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  state: $('voice-state'), phrase: $('phrase'),
+  state: $('voice-state'), wake: $('voice-wake'), wakeLink: $('wake-link'), phrase: $('phrase'),
   estWords: $('est-words'), estWordsU: $('est-words-u'),
   estTime: $('est-time'), estParts: $('est-parts'), estPartsU: $('est-parts-u'),
   btn: $('speak-btn'), msg: $('speak-msg'), out: $('out'),
@@ -53,12 +53,14 @@ async function checkReady() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     ready = !!j.ready;
-    els.state.textContent = ready ? 'The voice is ready.' : 'Voice offline - start your Colab session to speak.';
+    els.state.textContent = ready ? 'The voice is ready.' : 'Your voice is asleep - wake it to speak.';
     els.state.className = 'train-state' + (ready ? ' notice-ok' : ' notice-warn');
+    els.wake.hidden = ready;
   } catch (e) {
     ready = false;
     els.state.textContent = 'Could not reach the server.';
     els.state.className = 'train-state notice-warn';
+    els.wake.hidden = true;
   }
   refresh();
 }
@@ -78,7 +80,7 @@ async function synth(text) {
   }
   if (res.status === 200) return res.arrayBuffer();
   if (res.status === 401) throw new SpeakError('Your session ended. Open the booth and log in again.');
-  if (res.status === 503) { ready = false; await checkReady(); throw new SpeakError('Voice offline - start your Colab session to speak.'); }
+  if (res.status === 503) { ready = false; await checkReady(); throw new SpeakError('Your voice went to sleep. Wake it above, then try again.'); }
   if (res.status === 429) throw new SpeakError('The voice is busy with another phrase. Try again in a moment.');
   if (res.status === 422) throw new SpeakError('That text is empty or too long. Add some words, or shorten it.');
   throw new SpeakError('Something went wrong (' + res.status + '). Try again.');
@@ -179,6 +181,7 @@ els.btn.addEventListener('click', onSpeak);
 window.addEventListener('pagehide', () => { if (audioUrl) URL.revokeObjectURL(audioUrl); });
 
 async function initSpeak() {
+  els.wakeLink.href = COLAB_NOTEBOOK_URL;
   if (!getToken()) {
     setMsg('Open the booth and log in first.', 'warn');
     refresh();

@@ -8,3 +8,10 @@
 // The backend must allow this site's origin (CORS) and the
 // X-Voice-Passphrase header.
 export const API_BASE = "https://voice-tool-api-mqcs.onrender.com";
+
+// The "Wake my voice" button opens this notebook in Colab. Opening it straight
+// from the GitHub repo always gives the latest version (your COLAB_TOKEN secret
+// is stored at your Google-account level, so it carries over). If Colab can't
+// reach the private repo, swap this for your saved Drive copy's share link.
+export const COLAB_NOTEBOOK_URL =
+  "https://colab.research.google.com/github/sanimanqezu/voice-tool/blob/main/training/voice_clone.ipynb";

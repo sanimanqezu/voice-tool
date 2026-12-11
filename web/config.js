@@ -9,9 +9,10 @@
 // X-Voice-Passphrase header.
 export const API_BASE = "https://voice-tool-api-mqcs.onrender.com";
 
-// The "Wake my voice" button opens this notebook in Colab. Opening it straight
-// from the GitHub repo always gives the latest version (your COLAB_TOKEN secret
-// is stored at your Google-account level, so it carries over). If Colab can't
-// reach the private repo, swap this for your saved Drive copy's share link.
+// The "Wake my voice" button opens this notebook in Colab. It points at the
+// saved Google Drive copy (the private GitHub repo can't be opened in Colab).
+// Your COLAB_TOKEN secret is stored at your Google-account level, so it carries
+// over. When the notebook in the repo changes, re-upload it to Drive (File ->
+// Upload notebook -> Save a copy in Drive) so this copy stays current.
 export const COLAB_NOTEBOOK_URL =
-  "https://colab.research.google.com/github/sanimanqezu/voice-tool/blob/main/training/voice_clone.ipynb";
+  "https://colab.research.google.com/drive/1F4-lVZLU0iSox7dA8AfehoarKb_qEYM1?usp=sharing";

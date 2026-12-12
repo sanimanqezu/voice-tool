@@ -531,6 +531,47 @@ def test_clip_full_passage_length_accepted(client, monkeypatch):
     assert r.status_code == 200, r.text
 
 
+# ---- hardening: body-size cap, rate limiting, prompt isolation ----
+
+def test_clip_oversized_body_is_413_and_writes_nothing(client, tmp_path, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "MAX_UPLOAD_BYTES", 1024)  # 1 KiB cap
+    r = post_clip(client, b"\x00" * 4096)  # 4 KiB > cap
+    assert r.status_code == 413
+    assert "limit" in r.json()["reason"]
+    assert wavs(tmp_path) == []
+
+
+def test_noise_oversized_body_is_413(client, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "MAX_UPLOAD_BYTES", 1024)
+    r = client.post("/api/noise", params={"src_rate": RATE},
+                    content=b"\x00" * 4096, headers=auth_h(client))
+    assert r.status_code == 413
+
+
+def test_speak_rate_limited_429(client, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "_post_speak", lambda url, text, passphrase: b"RIFF")
+    monkeypatch.setattr(serve, "RATE_LIMIT_PER_MINUTE", 3)
+    serve._reset_rate_limits()
+    _register(client)
+    h = auth_h(client)
+    codes = [client.post("/api/speak", json={"text": "hi"}, headers=h).status_code
+             for _ in range(5)]
+    assert codes.count(200) == 3 and codes.count(429) == 2
+
+
+def test_prompts_isolated_between_accounts(client):
+    a = acc(client, "pa@ex.com")
+    b = acc(client, "pb@ex.com")
+    client.put("/api/prompts", json={"prompts": ["Alpha only."]}, headers=a)
+    # b never wrote prompts; it must not see a's list (it seeds its own default).
+    bp = client.get("/api/prompts", headers=b).json()["prompts"]
+    assert "Alpha only." not in bp
+    assert client.get("/api/prompts", headers=a).json()["prompts"] == ["Alpha only."]
+
+
 def test_concurrent_signups_both_persist(client, tmp_path):
     # Sign-up is a read-modify-write of accounts/index.json; without a lock two
     # concurrent sign-ups can clobber each other (lost account) or exceed the cap.

@@ -3,6 +3,7 @@ import math
 import os
 import threading
 import time
+from collections import defaultdict, deque
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -37,9 +38,25 @@ MIN_CLIP_SECONDS = 60  # a usable voice sample must be at least this long
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 _TUNNEL_SUFFIX = ".trycloudflare.com"
 
+# Largest request body we will accept on the raw-audio upload endpoints
+# (/api/noise, /api/clips). 60s of 48 kHz float32 PCM is ~11.5 MB, so 25 MB
+# leaves headroom for a ~2-minute passage while still capping a hostile or
+# runaway client from exhausting the small (512 MB) backend host's memory.
+# Override with MAX_UPLOAD_BYTES (bytes).
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES") or 25 * 1024 * 1024)
+
+# Per-IP rate limit on the expensive/upload endpoints. A sliding 60s window;
+# set RATE_LIMIT_PER_MINUTE<=0 to disable (useful in tests/dev).
+RATE_LIMIT_PER_MINUTE = int(os.environ.get("RATE_LIMIT_PER_MINUTE") or 60)
+_RATE_WINDOW_SECONDS = 60.0
+
 
 class UpstreamTooLarge(Exception):
     """The upstream voice response exceeded MAX_AUDIO_BYTES."""
+
+
+class RequestTooLarge(Exception):
+    """A request body exceeded MAX_UPLOAD_BYTES."""
 
 
 # Indirections so tests can inject a clock and stub the upstream call.
@@ -77,6 +94,74 @@ def _valid_endpoint_url(url: str) -> bool:
     except Exception:
         return False
     return p.scheme == "https" and bool(p.hostname) and p.hostname.endswith(_TUNNEL_SUFFIX)
+
+
+async def _read_body_capped(request: Request, cap: int | None = None) -> bytes:
+    """Read the full request body, aborting with RequestTooLarge past `cap`.
+
+    Rejects an honest oversized Content-Length before reading a byte, then
+    streams with a running cap so a missing/lying length (e.g. chunked
+    transfer) still cannot buffer unboundedly."""
+    if cap is None:
+        cap = MAX_UPLOAD_BYTES
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > cap:
+                raise RequestTooLarge()
+        except ValueError:
+            pass  # unparseable length: fall through to the streaming cap
+    out = bytearray()
+    async for chunk in request.stream():
+        out += chunk
+        if len(out) > cap:
+            raise RequestTooLarge()
+    return bytes(out)
+
+
+def _too_large() -> JSONResponse:
+    return JSONResponse(
+        status_code=413,
+        content={"reason": f"upload exceeds the {MAX_UPLOAD_BYTES}-byte limit"},
+    )
+
+
+# Lightweight in-memory per-IP rate limiter (no extra dependency). Maps client
+# IP -> timestamps of recent hits within the sliding window; guarded by a lock
+# since routes run in a threadpool.
+_rate_lock = threading.Lock()
+_rate_hits: dict[str, deque] = defaultdict(deque)
+
+
+def _reset_rate_limits() -> None:
+    """Clear all tracked hits (used by tests)."""
+    with _rate_lock:
+        _rate_hits.clear()
+
+
+def _client_ip(request: Request) -> str:
+    # Behind Render's proxy the real client is the first hop in X-Forwarded-For.
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def rate_limit(request: Request) -> None:
+    """FastAPI dependency: enforce RATE_LIMIT_PER_MINUTE per client IP."""
+    if RATE_LIMIT_PER_MINUTE <= 0:
+        return
+    ip = _client_ip(request)
+    now = _now()
+    cutoff = now - _RATE_WINDOW_SECONDS
+    with _rate_lock:
+        hits = _rate_hits[ip]
+        while hits and hits[0] < cutoff:
+            hits.popleft()
+        if len(hits) >= RATE_LIMIT_PER_MINUTE:
+            raise HTTPException(status_code=429, detail="rate limit exceeded; slow down")
+        hits.append(now)
+
 
 HERE = Path(__file__).resolve().parent
 PROMPTS_PATH = HERE / "prompts.txt"
@@ -254,7 +339,7 @@ def auth_voice_passphrase(account_id: str = Depends(require_account_id)):
 
 @app.get("/api/prompts")
 def get_prompts(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
-    prompts = promptstore.load(storage, str(PROMPTS_PATH))
+    prompts = promptstore.load(storage, str(PROMPTS_PATH), prefix=accounts.account_base(account_id))
     return {"prompts": prompts, "total": len(prompts)}
 
 
@@ -266,13 +351,13 @@ def put_prompts(account_id: str = Depends(require_account_id), body: Any = Body(
             status_code=422, content={"reason": "body must be a list of strings"}
         )
     with _write_lock:
-        prompts = promptstore.save(storage, lines)
+        prompts = promptstore.save(storage, lines, prefix=accounts.account_base(account_id))
     return {"prompts": prompts, "total": len(prompts)}
 
 
 @app.get("/api/progress")
 def get_progress(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
-    prompts = promptstore.load(storage, str(PROMPTS_PATH))
+    prompts = promptstore.load(storage, str(PROMPTS_PATH), prefix=accounts.account_base(account_id))
     progress = dataset.load_progress(storage, prefix=_dataset_prefix(account_id))
     return {
         "next_index": dataset.resume_index(prompts, progress),
@@ -288,10 +373,19 @@ def _bad_rate() -> JSONResponse:
 
 
 @app.post("/api/noise")
-async def post_noise(request: Request, src_rate: int, account_id: str = Depends(require_account_id)):
+async def post_noise(
+    request: Request,
+    src_rate: int,
+    account_id: str = Depends(require_account_id),
+    _rl: None = Depends(rate_limit),
+):
     if src_rate <= 0:
         return _bad_rate()
-    samples = _pcm(await request.body())
+    try:
+        raw = await _read_body_capped(request)
+    except RequestTooLarge:
+        return _too_large()
+    samples = _pcm(raw)
     with _write_lock:
         rms = audio.noise_floor_rms(samples)
     return {"noise_rms": _finite(rms)}
@@ -305,10 +399,15 @@ async def post_clip(
     noise_rms: float | None = None,
     account_id: str = Depends(require_account_id),
     storage=Depends(get_storage),
+    _rl: None = Depends(rate_limit),
 ):
     if src_rate <= 0:
         return _bad_rate()
-    samples = _pcm(await request.body())
+    try:
+        raw = await _read_body_capped(request)
+    except RequestTooLarge:
+        return _too_large()
+    samples = _pcm(raw)
     if len(samples) / src_rate < MIN_CLIP_SECONDS:
         return JSONResponse(
             status_code=422,
@@ -365,7 +464,12 @@ def voice_status(account_id: str = Depends(require_account_id), storage=Depends(
 
 
 @app.post("/api/speak")
-async def speak(account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
+async def speak(
+    account_id: str = Depends(require_account_id),
+    body: Any = Body(...),
+    storage=Depends(get_storage),
+    _rl: None = Depends(rate_limit),
+):
     text = body.get("text") if isinstance(body, dict) else None
     if not isinstance(text, str):
         return JSONResponse(status_code=422, content={"reason": "text is required"})

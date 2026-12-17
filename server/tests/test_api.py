@@ -609,3 +609,143 @@ def test_concurrent_signups_both_persist(client, tmp_path):
         accts_mod._save = orig_save
     emails = {r["email"] for r in accts_mod.load(storage)}
     assert emails == {"one@ex.com", "two@ex.com"}, "a signup was clobbered by a concurrent one"
+
+
+# --- Task 4: dataset / session / segment routes ---
+
+import soundfile  # noqa: E402
+
+
+def wav24(seconds=3.0):
+    buf = io.BytesIO()
+    soundfile.write(buf, np.zeros(int(24000 * seconds), dtype=np.int16), 24000, subtype="PCM_16", format="WAV")
+    return buf.getvalue()
+
+
+def _mk_dataset(client, h, name="A"):
+    return client.post("/api/datasets", json={"name": name}, headers=h).json()["id"]
+
+
+def _mk_session(client, h, dsid, source="upload", original_name="memo.m4a"):
+    return client.post(
+        f"/api/datasets/{dsid}/sessions",
+        json={"source": source, "original_name": original_name}, headers=h,
+    ).json()["id"]
+
+
+def seg_fields(session_id, key="k1", transcript="hello there", dur=3.0):
+    return {
+        "transcript": transcript, "transcript_source": "typed", "duration_s": str(dur),
+        "quality": json.dumps({"rms": 0.1, "peak": 0.5, "clipped_pct": 0.0, "silence_ratio": 0.1, "too_short": False}),
+        "session_id": session_id, "idempotency_key": key,
+    }
+
+
+def _other_h(client):
+    r = signup(client, email="other@ex.com")
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+def test_create_list_dataset_roundtrip(client):
+    h = auth_h(client)
+    r = client.post("/api/datasets", json={"name": "A"}, headers=h)
+    assert r.status_code == 201
+    r = client.get("/api/datasets", headers=h)
+    assert [d["name"] for d in r.json()["datasets"]] == ["A"]
+
+
+def test_dataset_routes_need_account_token(client):
+    assert client.get("/api/datasets", headers=H).status_code == 401
+    assert client.get("/api/datasets").status_code == 401
+
+
+def test_patch_rename_and_segment_config(client):
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h, "Old")
+    r = client.patch(f"/api/datasets/{dsid}", json={"name": "New", "segment_config": {"max_s": 10.0}}, headers=h)
+    assert r.status_code == 200
+    assert r.json()["name"] == "New" and r.json()["segment_config"]["max_s"] == 10.0
+
+
+def test_segment_upload_rejects_bad_wav(client):
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h)
+    sid = _mk_session(client, h, dsid)
+    r = client.post(
+        f"/api/datasets/{dsid}/segments",
+        files={"audio": ("s.wav", b"nope", "audio/wav")}, data=seg_fields(sid), headers=h,
+    )
+    assert r.status_code == 400
+
+
+def test_segment_upload_roundtrip_and_idempotent(client):
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h)
+    sid = _mk_session(client, h, dsid)
+    files = {"audio": ("s.wav", wav24(3.0), "audio/wav")}
+    a = client.post(f"/api/datasets/{dsid}/segments", files=files, data=seg_fields(sid, key="k"), headers=h)
+    assert a.status_code == 201 and a.json()["duplicate"] is False
+    files = {"audio": ("s.wav", wav24(3.0), "audio/wav")}
+    b = client.post(f"/api/datasets/{dsid}/segments", files=files, data=seg_fields(sid, key="k"), headers=h)
+    assert b.status_code == 201 and b.json()["duplicate"] is True
+    segs = client.get(f"/api/datasets/{dsid}/segments", headers=h).json()["segments"]
+    assert len(segs) == 1
+    audio_resp = client.get(f"/api/datasets/{dsid}/segments/{segs[0]['id']}/audio", headers=h)
+    assert audio_resp.status_code == 200 and audio_resp.headers["content-type"] == "audio/wav"
+
+
+def test_segment_same_key_different_audio_conflicts(client):
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h)
+    sid = _mk_session(client, h, dsid)
+    client.post(f"/api/datasets/{dsid}/segments", files={"audio": ("s.wav", wav24(3.0), "audio/wav")}, data=seg_fields(sid, key="k"), headers=h)
+    r = client.post(f"/api/datasets/{dsid}/segments", files={"audio": ("s.wav", wav24(4.0), "audio/wav")}, data=seg_fields(sid, key="k", dur=4.0), headers=h)
+    assert r.status_code == 409
+
+
+def test_other_account_cannot_read_segment(client):
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h)
+    sid = _mk_session(client, h, dsid)
+    files = {"audio": ("s.wav", wav24(3.0), "audio/wav")}
+    segid = client.post(f"/api/datasets/{dsid}/segments", files=files, data=seg_fields(sid), headers=h).json()["id"]
+    other = _other_h(client)
+    assert client.get(f"/api/datasets/{dsid}/segments/{segid}/audio", headers=other).status_code == 404
+
+
+def test_patch_transcript_and_delete_segment(client):
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h)
+    sid = _mk_session(client, h, dsid)
+    files = {"audio": ("s.wav", wav24(3.0), "audio/wav")}
+    segid = client.post(f"/api/datasets/{dsid}/segments", files=files, data=seg_fields(sid), headers=h).json()["id"]
+    r = client.patch(f"/api/datasets/{dsid}/segments/{segid}", json={"transcript": "fixed text"}, headers=h)
+    assert r.status_code == 200 and r.json()["reviewed"] is True
+    assert client.delete(f"/api/datasets/{dsid}/segments/{segid}", headers=h).status_code == 204
+    assert client.get(f"/api/datasets/{dsid}/segments", headers=h).json()["segments"] == []
+
+
+def _fail_wav_delete(storage):
+    real = storage.delete
+
+    def _delete(key):
+        if key.endswith(".wav"):
+            raise RuntimeError("simulated storage failure")
+        return real(key)
+
+    return _delete
+
+
+def test_delete_partial_failure_keeps_dataset(client, monkeypatch):
+    import serve
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h)
+    sid = _mk_session(client, h, dsid, source="record", original_name=None)
+    files = {"audio": ("s.wav", wav24(3.0), "audio/wav")}
+    client.post(f"/api/datasets/{dsid}/segments", files=files, data=seg_fields(sid), headers=h)
+    st = serve._storage_for(serve.get_settings())
+    monkeypatch.setattr(st, "delete", _fail_wav_delete(st))
+    r = client.delete(f"/api/datasets/{dsid}", headers=h)
+    assert r.status_code == 409 and r.json()["failed"]
+    listed = client.get("/api/datasets", headers=h).json()["datasets"]
+    assert any(d["id"] == dsid for d in listed)

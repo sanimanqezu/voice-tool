@@ -154,6 +154,22 @@ def rename_dataset(storage, account_id: str, dataset_id: str, name: str) -> dict
     return updated
 
 
+def update_segment_config(storage, account_id: str, dataset_id: str, cfg: dict) -> dict:
+    manifest = get_manifest(storage, account_id, dataset_id)
+    merged = dict(manifest.get("segment_config", DEFAULT_SEGMENT_CONFIG))
+    for k in ("min_s", "target_s", "max_s"):
+        if k in cfg:
+            try:
+                merged[k] = float(cfg[k])
+            except (TypeError, ValueError):
+                raise InvalidInput(f"{k} must be a number") from None
+    if not (0 < merged["min_s"] <= merged["target_s"] <= merged["max_s"]):
+        raise InvalidInput("segment lengths must satisfy 0 < min <= target <= max")
+    manifest["segment_config"] = merged
+    _save_manifest(storage, account_id, manifest)
+    return merged
+
+
 def set_active(storage, account_id: str, dataset_id: str) -> None:
     entries = _load_index(storage, account_id)
     if dataset_id not in [e["id"] for e in entries]:

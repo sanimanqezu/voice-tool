@@ -484,3 +484,5 @@ a.menu-item { text-decoration: none; }
   width: 100%; min-height: 3.5rem; padding: 0.5rem; font: inherit;
   color: var(--ink); background: var(--bg); border: 2px solid var(--line); border-radius: 8px; resize: vertical;
 }
+.lib-text { margin: 0; color: var(--ink); }
+#library audio, .ds-review-item audio { width: 100%; }

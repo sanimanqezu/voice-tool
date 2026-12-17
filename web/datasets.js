@@ -128,22 +128,133 @@ async function onDelete(d) {
   }
 }
 
-// --- detail (expanded in Task 5; upload/record actions in Tasks 6/8) ---
+// --- detail: segment table, inline transcript edit, play, delete, export ---
+let playUrl = null; // object URL for the currently playing segment
+
 function openDataset(id) {
   openId = id;
   renderDetail(id);
   els.detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// Overridden/extended in Task 5. Kept minimal here so "Open" is never a dead end.
-function renderDetail(id) {
+// Flag chips for a segment, mirroring the backend's usability rule.
+function segmentFlags(seg) {
+  const q = seg.quality || {};
+  const flags = [];
+  if (!(seg.transcript || '').trim()) flags.push('no transcript');
+  if (q.too_short) flags.push('too short');
+  if ((q.clipped_pct || 0) > 1.0 || (q.peak || 0) >= 0.99) flags.push('clipped');
+  if (seg.needs_split) flags.push('long - split');
+  return flags;
+}
+
+function segmentRow(d, seg, index) {
+  const tr = document.createElement('tr');
+  const flags = segmentFlags(seg);
+  tr.innerHTML = `
+    <td>${index + 1}</td>
+    <td>${(seg.duration_s || 0).toFixed(1)}s</td>
+    <td><textarea class="ds-seg-text" rows="2"></textarea></td>
+    <td class="ds-seg-flag">${flags.join(', ')}</td>
+    <td>
+      <div class="ds-seg-actions">
+        <button class="btn btn-quiet" data-act="play">Play</button>
+        <button class="btn btn-quiet" data-act="save">Save text</button>
+        <button class="btn btn-quiet" data-act="del">Delete</button>
+      </div>
+    </td>`;
+  const textEl = tr.querySelector('.ds-seg-text');
+  textEl.value = seg.transcript || '';
+  tr.querySelector('[data-act="play"]').addEventListener('click', () => playSegment(d.id, seg.id));
+  tr.querySelector('[data-act="save"]').addEventListener('click', () => saveTranscript(d.id, seg.id, textEl.value));
+  tr.querySelector('[data-act="del"]').addEventListener('click', () => deleteSegment(d, seg));
+  return tr;
+}
+
+async function playSegment(dsid, segid) {
+  try {
+    if (playUrl) { URL.revokeObjectURL(playUrl); playUrl = null; }
+    playUrl = await dsApi.segmentAudioObjectUrl(dsid, segid);
+    const audio = document.getElementById('ds-player');
+    audio.src = playUrl;
+    audio.play().catch(() => {});
+  } catch (_) { setMsg('Could not play that segment.', 'error'); }
+}
+
+async function saveTranscript(dsid, segid, text) {
+  try { await dsApi.updateTranscript(dsid, segid, text.trim()); setMsg('Transcript saved.', 'ok'); await refresh(); }
+  catch (_) { setMsg('Could not save the transcript.', 'error'); }
+}
+
+async function deleteSegment(d, seg) {
+  if (!window.confirm('Delete this segment?')) return;
+  try { await dsApi.deleteSegment(d.id, seg.id); await refresh(); }
+  catch (_) { setMsg('Could not delete the segment.', 'error'); }
+}
+
+async function onExport(dsid) {
+  setMsg('Building export...');
+  try {
+    const blob = await dsApi.exportBlob(dsid);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'dataset-ljspeech.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMsg('');
+  } catch (_) {
+    setMsg('Could not build the export. Add some usable segments first.', 'error');
+  }
+}
+
+async function renderDetail(id) {
   const d = datasets.find((x) => x.id === id);
   if (!d) { els.detail.hidden = true; return; }
   els.detail.hidden = false;
   els.detailTitle.textContent = d.name || 'Dataset';
+  const s = d.stats || {};
+  els.detailBody.innerHTML = `
+    <p class="script-meta">
+      <span class="chip"><strong>${s.segment_count || 0}</strong> segments</span>
+      <span class="chip"><strong>${fmtMin(s.usable_seconds)}</strong> / ${fmtMin(s.total_seconds)} min usable</span>
+      <span class="chip"><strong>${s.transcribed_count || 0}</strong> transcribed</span>
+    </p>
+    <div class="actions" id="ds-detail-actions">
+      <button class="btn btn-ghost" id="ds-export">Export LJSpeech (.zip)</button>
+    </div>
+    <div id="ds-add-controls"></div>
+    <audio id="ds-player" controls hidden></audio>
+    <p id="ds-seg-empty" class="ds-empty" hidden>No segments yet. Upload or record audio to add some.</p>
+    <table class="ds-seg-table" id="ds-seg-table">
+      <thead><tr><th>#</th><th>Length</th><th>Transcript</th><th>Flags</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>`;
+  document.getElementById('ds-export').addEventListener('click', () => onExport(d.id));
+  mountAddControls(d); // Upload (Task 6) / Record (Task 8) controls attach here
+
+  let segments = [];
+  try { segments = await dsApi.listSegments(d.id); }
+  catch (_) { setMsg('Could not load segments.', 'error'); return; }
+  const tbody = document.querySelector('#ds-seg-table tbody');
+  const table = document.getElementById('ds-seg-table');
+  const empty = document.getElementById('ds-seg-empty');
+  if (!segments.length) {
+    table.hidden = true; empty.hidden = false; return;
+  }
+  table.hidden = false; empty.hidden = true;
+  const player = document.getElementById('ds-player');
+  player.hidden = false;
+  segments.forEach((seg, i) => tbody.appendChild(segmentRow(d, seg, i)));
 }
 
+// Extended in Tasks 6 (upload) and 8 (record). No-op until then.
+function mountAddControls(_d) { /* upload/record controls added by later tasks */ }
+
 els.create.addEventListener('submit', onCreate);
+window.addEventListener('pagehide', () => { if (playUrl) URL.revokeObjectURL(playUrl); });
 
 async function init() {
   if (!getToken()) {

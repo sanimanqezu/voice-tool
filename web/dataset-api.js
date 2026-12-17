@@ -105,3 +105,10 @@ export async function generationAudioObjectUrl(gid) {
   const res = await api(`/api/generations/${gid}/audio`);
   return URL.createObjectURL(await res.blob());
 }
+
+/** Fetch the LJSpeech export zip with the Bearer token; returns a Blob for download. */
+export async function exportBlob(dsid) {
+  const res = await api(`/api/datasets/${dsid}/export`);
+  if (!res.ok) throw new Error('export failed: ' + res.status);
+  return res.blob();
+}

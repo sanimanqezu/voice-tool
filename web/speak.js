@@ -2,6 +2,7 @@ import { API_BASE, COLAB_NOTEBOOK_URL } from './config.js';
 import { authHeader, getToken, me, signOut } from './auth.js';
 import { initHeader } from './profile-menu.js';
 import { splitText, estimateScript, formatDuration, plural } from './script-util.js';
+import { refreshLibrary, revokeLibraryUrls } from './library.js';
 
 const MAX_CHARS = 600;               // server limit per request
 
@@ -13,6 +14,7 @@ const els = {
   btn: $('speak-btn'), msg: $('speak-msg'), out: $('out'),
   progress: $('progress'), progressBar: $('progress-bar'),
   wave: $('wave'), player: $('player'), dl: $('download'),
+  lib: $('library'), libPanel: $('library-panel'),
 };
 
 let ready = false;
@@ -166,6 +168,7 @@ async function onSpeak() {
     setOutput(encodeWav(samples, rate), samples);
     setMsg(chunks.length > 1 ? 'Done - your voice read the whole script.' : 'Done.', 'ok');
     els.player.play().catch(() => {});
+    refreshLibrary(els.lib); // the backend saved this read; pull it into the library
   } catch (e) {
     setMsg(e instanceof SpeakError ? e.message : 'Could not reach the server.', 'error');
   } finally {
@@ -178,6 +181,7 @@ async function onSpeak() {
 
 els.phrase.addEventListener('input', refresh);
 els.btn.addEventListener('click', onSpeak);
+window.addEventListener('pagehide', revokeLibraryUrls);
 window.addEventListener('pagehide', () => { if (audioUrl) URL.revokeObjectURL(audioUrl); });
 
 async function initSpeak() {
@@ -190,6 +194,8 @@ async function initSpeak() {
   const account = await me();
   if (account) {
     initHeader(account, { onSignOut: () => { signOut(); window.location.href = '/'; } });
+    els.libPanel.hidden = false;
+    refreshLibrary(els.lib);
   } else {
     setMsg('Your session ended. Open the booth and log in again.', 'warn');
   }

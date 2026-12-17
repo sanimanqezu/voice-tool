@@ -447,3 +447,42 @@ a.menu-item { text-decoration: none; }
   overflow-y: auto;
   align-self: stretch;
 }
+
+/* Datasets page */
+.ds-create { display: flex; flex-direction: column; gap: 0.4rem; }
+.ds-create-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.ds-input {
+  flex: 1 1 14rem; min-width: 0; padding: 0.6rem 0.75rem;
+  font: inherit; color: var(--ink); background: var(--bg);
+  border: 2px solid var(--line); border-radius: var(--radius);
+}
+.ds-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.75rem; }
+.ds-empty { color: var(--ink-soft); }
+.ds-card {
+  border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.5rem;
+  background: var(--bg);
+}
+.ds-card-active { border-color: var(--action); border-width: 2px; }
+.ds-card-head { display: flex; align-items: center; gap: 0.6rem; }
+.ds-card-name { font-family: var(--display); font-size: 1.05rem; font-weight: 600; }
+.ds-badge {
+  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em;
+  background: var(--action); color: var(--action-ink);
+  padding: 0.1rem 0.45rem; border-radius: 999px;
+}
+.ds-card-actions { flex-wrap: wrap; gap: 0.4rem; }
+.ds-card-actions .btn { text-decoration: none; }
+.ds-seg-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.ds-seg-table th, .ds-seg-table td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ds-seg-table th { color: var(--ink-soft); font-weight: 600; }
+.ds-seg-flag { color: var(--warn-ink); font-weight: 600; }
+.ds-seg-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.ds-review-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.ds-review-item { border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem; display: grid; gap: 0.5rem; }
+.ds-review-item textarea {
+  width: 100%; min-height: 3.5rem; padding: 0.5rem; font: inherit;
+  color: var(--ink); background: var(--bg); border: 2px solid var(--line); border-radius: 8px; resize: vertical;
+}
+.lib-text { margin: 0; color: var(--ink); }
+#library audio, .ds-review-item audio { width: 100%; }

@@ -802,3 +802,19 @@ def test_generation_audio_and_delete_endpoints(client, monkeypatch):
 
 def test_generation_audio_404_when_missing(client):
     assert client.get("/api/generations/deadbeef/audio", headers=auth_h(client)).status_code == 404
+
+
+# --- Task 7: migration endpoint ---
+
+
+def test_migrate_endpoint_imports_legacy(client):
+    import dataset
+    import serve
+    h = auth_h(client)
+    acct = client.get("/api/auth/me", headers=h).json()["account"]["id"]
+    st = serve._storage_for(serve.get_settings())
+    dataset.save_clip(st, "prompt 0", wav24(2.0), wav24(2.0), None, prefix=f"accounts/{acct}/dataset/")
+    r = client.post("/api/migrate", headers=h)
+    assert r.status_code == 200 and r.json()["report"]["imported"] == 1
+    names = [d["name"] for d in client.get("/api/datasets", headers=h).json()["datasets"]]
+    assert "Imported voice" in names

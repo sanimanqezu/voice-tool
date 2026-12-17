@@ -329,7 +329,8 @@ def rebuild_stats(storage, account_id: str, dataset_id: str) -> dict:
 
 def add_segment(storage, account_id: str, dataset_id: str, *, wav_bytes: bytes,
                 transcript: str, transcript_source: str, duration_s: float,
-                quality: dict, session_id: str, idempotency_key: str, now: float) -> dict:
+                quality: dict, session_id: str, idempotency_key: str, now: float,
+                needs_split: bool = False) -> dict:
     manifest = get_manifest(storage, account_id, dataset_id)
     checksum = hashlib.sha256(wav_bytes).hexdigest()
     idem = manifest.get("idempotency", {})
@@ -348,6 +349,7 @@ def add_segment(storage, account_id: str, dataset_id: str, *, wav_bytes: bytes,
         "duration_s": duration_s,
         "quality": quality,
         "reviewed": transcript_source == "typed",
+        "needs_split": needs_split,
         "checksum": checksum,
         "created_at": now,
     }

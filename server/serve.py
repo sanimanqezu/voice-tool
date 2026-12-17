@@ -24,6 +24,7 @@ import dataset
 import datasets as datasets_mod
 import generations
 import keepalive
+import migrate
 import session
 import voice_endpoint
 from auth import verify_passphrase
@@ -534,6 +535,13 @@ def delete_generation(gid: str, account_id: str = Depends(require_account_id), s
 @app.get("/api/datasets")
 def list_datasets(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
     return {"datasets": datasets_mod.list_datasets(storage, account_id)}
+
+
+@app.post("/api/migrate")
+def run_migration(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    with _write_lock:
+        report = migrate.migrate_legacy(storage, account_id, _now())
+    return {"report": report}
 
 
 @app.post("/api/datasets")

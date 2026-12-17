@@ -45,6 +45,11 @@ out/
 .age_key.tmp
 .agebin/
 
+# --- Local inference service (runs on the operator's Windows PC) ---
+local_service/run.bat          # operator's filled-in launcher (may hold a token)
+local_service/*.json           # benchmark reports (gpu.json, cpu.json) + local request templates
+local_service/weights_cache/   # downloaded fine-tuned weights cache (Phase 4)
+
 # --- OS / editor ---
 .DS_Store
 Thumbs.db

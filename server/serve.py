@@ -1,4 +1,5 @@
 """FastAPI app: prompts, clips, progress, download. Run: uvicorn serve:app"""
+import json
 import math
 import os
 import threading
@@ -11,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 import numpy as np
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -20,7 +21,10 @@ from fastapi.staticfiles import StaticFiles
 import accounts
 import audio
 import dataset
+import datasets as datasets_mod
+import generations
 import keepalive
+import migrate
 import session
 import voice_endpoint
 from auth import verify_passphrase
@@ -187,7 +191,7 @@ if _cors_origins:
         allow_origins=_cors_origins,
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["X-Voice-Passphrase", "Authorization", "Content-Type"],
-        expose_headers=["Content-Disposition"],
+        expose_headers=["Content-Disposition", "X-Library-Saved"],
     )
 
 
@@ -495,7 +499,215 @@ async def speak(
         return JSONResponse(status_code=502, content={"reason": "voice unreachable - is the Colab tab still open?"})
     except Exception:
         return JSONResponse(status_code=502, content={"reason": "voice upstream error"})
+    # Persist to the account's audio library, best-effort: a save failure must not
+    # change the 200 audio response. The header tells the browser whether it saved.
+    # Held under _write_lock like every other index write (the index is a
+    # read-modify-write + prune, so concurrent saves would otherwise lost-update).
+    with _write_lock:
+        saved = generations.save_generation(storage, account_id, text=text, wav_bytes=wav, now=_now())
+    return Response(
+        content=wav, media_type="audio/wav",
+        headers={"X-Library-Saved": "true" if saved else "false"},
+    )
+
+
+@app.get("/api/generations")
+def list_generations(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    return {"generations": generations.list_generations(storage, account_id)}
+
+
+@app.get("/api/generations/{gid}/audio")
+def get_generation_audio(gid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        wav = generations.get_generation_audio(storage, account_id, gid)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "generation not found"})
     return Response(content=wav, media_type="audio/wav")
+
+
+@app.delete("/api/generations/{gid}")
+def delete_generation(gid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    with _write_lock:
+        generations.delete_generation(storage, account_id, gid)
+    return Response(status_code=204)
+
+
+# --- Dataset manager (Phase 3): datasets -> sessions -> segments ---
+
+
+@app.get("/api/datasets")
+def list_datasets(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    return {"datasets": datasets_mod.list_datasets(storage, account_id)}
+
+
+@app.post("/api/migrate")
+def run_migration(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    with _write_lock:
+        report = migrate.migrate_legacy(storage, account_id, _now())
+    return {"report": report}
+
+
+@app.post("/api/datasets")
+def create_dataset(account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
+    name = body.get("name") if isinstance(body, dict) else None
+    try:
+        with _write_lock:
+            entry = datasets_mod.create_dataset(storage, account_id, name or "", _now())
+    except datasets_mod.InvalidInput as e:
+        return JSONResponse(status_code=422, content={"reason": str(e)})
+    return JSONResponse(status_code=201, content=entry)
+
+
+@app.patch("/api/datasets/{dsid}")
+def patch_dataset(dsid: str, account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
+    if not isinstance(body, dict):
+        return JSONResponse(status_code=422, content={"reason": "invalid body"})
+    try:
+        with _write_lock:
+            if "name" in body:
+                datasets_mod.rename_dataset(storage, account_id, dsid, body.get("name") or "")
+            if body.get("active") is True:
+                datasets_mod.set_active(storage, account_id, dsid)
+            if "segment_config" in body:
+                cfg = body.get("segment_config")
+                if not isinstance(cfg, dict):
+                    return JSONResponse(status_code=422, content={"reason": "segment_config must be an object"})
+                datasets_mod.update_segment_config(storage, account_id, dsid, cfg)
+            manifest = datasets_mod.get_manifest(storage, account_id, dsid)
+            entry = next((e for e in datasets_mod.list_datasets(storage, account_id) if e["id"] == dsid), None)
+    except datasets_mod.DatasetNotFound:
+        return JSONResponse(status_code=404, content={"reason": "dataset not found"})
+    except datasets_mod.InvalidInput as e:
+        return JSONResponse(status_code=422, content={"reason": str(e)})
+    return {**(entry or {}), "segment_config": manifest["segment_config"]}
+
+
+@app.delete("/api/datasets/{dsid}")
+def delete_dataset(dsid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        with _write_lock:
+            datasets_mod.get_manifest(storage, account_id, dsid)  # 404 if not this account's
+            report = datasets_mod.delete_dataset(storage, account_id, dsid)
+    except datasets_mod.DatasetNotFound:
+        return JSONResponse(status_code=404, content={"reason": "dataset not found"})
+    if report["failed"]:
+        # Some objects could not be removed; the dataset is kept so the caller can retry.
+        return JSONResponse(status_code=409, content=report)
+    return report
+
+
+@app.post("/api/datasets/{dsid}/sessions")
+def create_session(dsid: str, account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
+    if not isinstance(body, dict):
+        return JSONResponse(status_code=422, content={"reason": "invalid body"})
+    try:
+        with _write_lock:
+            s = datasets_mod.create_session(
+                storage, account_id, dsid, body.get("source", ""), body.get("original_name"), _now()
+            )
+    except datasets_mod.DatasetNotFound:
+        return JSONResponse(status_code=404, content={"reason": "dataset not found"})
+    except datasets_mod.InvalidInput as e:
+        return JSONResponse(status_code=422, content={"reason": str(e)})
+    return JSONResponse(status_code=201, content=s)
+
+
+@app.post("/api/datasets/{dsid}/segments")
+async def add_segment(
+    dsid: str,
+    audio_file: UploadFile = File(..., alias="audio"),
+    transcript: str = Form(""),
+    transcript_source: str = Form("typed"),
+    duration_s: float = Form(...),
+    quality: str = Form(...),
+    session_id: str = Form(...),
+    idempotency_key: str = Form(...),
+    account_id: str = Depends(require_account_id),
+    storage=Depends(get_storage),
+    _rl: None = Depends(rate_limit),
+):
+    data = await audio_file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        return _too_large()
+    try:
+        quality_obj = json.loads(quality)
+        if not isinstance(quality_obj, dict):
+            raise ValueError
+    except ValueError:
+        return JSONResponse(status_code=422, content={"reason": "quality must be a JSON object"})
+    try:
+        manifest = datasets_mod.get_manifest(storage, account_id, dsid)
+    except datasets_mod.DatasetNotFound:
+        return JSONResponse(status_code=404, content={"reason": "dataset not found"})
+    except datasets_mod.ManifestCorrupt:
+        return JSONResponse(status_code=409, content={"reason": "dataset manifest is unreadable"})
+    check = audio.validate_training_wav(data, max_seconds=manifest["segment_config"]["max_s"])
+    if not check.ok:
+        return JSONResponse(status_code=400, content={"reason": check.reason})
+    try:
+        with _write_lock:
+            result = datasets_mod.add_segment(
+                storage, account_id, dsid,
+                wav_bytes=data, transcript=transcript, transcript_source=transcript_source,
+                duration_s=duration_s, quality=quality_obj, session_id=session_id,
+                idempotency_key=idempotency_key, now=_now(),
+            )
+    except datasets_mod.IdempotencyConflict:
+        return JSONResponse(status_code=409, content={"reason": "idempotency key reused with different audio"})
+    return JSONResponse(status_code=201, content=result)
+
+
+@app.get("/api/datasets/{dsid}/export")
+def export_dataset(dsid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        datasets_mod.get_manifest(storage, account_id, dsid)
+    except datasets_mod.DatasetNotFound:
+        return JSONResponse(status_code=404, content={"reason": "dataset not found"})
+    return StreamingResponse(
+        datasets_mod.build_export_stream(storage, account_id, dsid),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="voice-dataset.zip"'},
+    )
+
+
+@app.get("/api/datasets/{dsid}/segments")
+def list_segments(dsid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        datasets_mod.get_manifest(storage, account_id, dsid)
+    except datasets_mod.DatasetNotFound:
+        return JSONResponse(status_code=404, content={"reason": "dataset not found"})
+    return {"segments": datasets_mod.list_segments(storage, account_id, dsid)}
+
+
+@app.get("/api/datasets/{dsid}/segments/{sid}/audio")
+def get_segment_audio(dsid: str, sid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        wav = datasets_mod.get_segment_audio(storage, account_id, dsid, sid)
+    except datasets_mod.SegmentNotFound:
+        return JSONResponse(status_code=404, content={"reason": "segment not found"})
+    return Response(content=wav, media_type="audio/wav")
+
+
+@app.patch("/api/datasets/{dsid}/segments/{sid}")
+def patch_segment(dsid: str, sid: str, account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
+    if not isinstance(body, dict) or not isinstance(body.get("transcript"), str):
+        return JSONResponse(status_code=422, content={"reason": "transcript is required"})
+    try:
+        with _write_lock:
+            seg = datasets_mod.update_transcript(storage, account_id, dsid, sid, body["transcript"], _now())
+    except datasets_mod.SegmentNotFound:
+        return JSONResponse(status_code=404, content={"reason": "segment not found"})
+    return seg
+
+
+@app.delete("/api/datasets/{dsid}/segments/{sid}")
+def delete_segment(dsid: str, sid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        with _write_lock:
+            datasets_mod.delete_segment(storage, account_id, dsid, sid)
+    except datasets_mod.SegmentNotFound:
+        return JSONResponse(status_code=404, content={"reason": "segment not found"})
+    return Response(status_code=204)
 
 
 # Local-dev convenience: serve the frontend. Mounted last so /api/* wins.

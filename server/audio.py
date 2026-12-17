@@ -25,6 +25,52 @@ MIN_SNR_DB = 15.0
 
 
 @dataclass
+class ValidatedWav:
+    ok: bool
+    reason: str | None
+    duration_s: float
+    sample_rate: int
+    channels: int
+    subtype: str
+
+
+# PCM16 is what the browser exporter and the training pipeline use. soundfile
+# reports plain PCM as "PCM_16"; accept that only.
+_ALLOWED_SUBTYPES = {"PCM_16"}
+
+
+def validate_training_wav(data: bytes, *, max_seconds: float = 12.0) -> ValidatedWav:
+    """Header-only check that uploaded bytes are a mono 24 kHz PCM16 WAV within
+    the length cap. Never raises on bad input - returns ok=False with a reason."""
+    try:
+        info = soundfile.info(io.BytesIO(data))
+    except Exception as e:
+        return ValidatedWav(False, f"Not a readable WAV: {e}", 0.0, 0, 0, "")
+    duration_s = (info.frames / info.samplerate) if info.samplerate else 0.0
+    base = ValidatedWav(
+        ok=True, reason=None, duration_s=duration_s,
+        sample_rate=info.samplerate, channels=info.channels, subtype=info.subtype,
+    )
+    if (info.format or "").upper() != "WAV":
+        return _rejected(base, f"Not a WAV container (got {info.format}).")
+    if info.channels != 1:
+        return _rejected(base, "Audio must be mono.")
+    if info.samplerate != TRAINING_RATE:
+        return _rejected(base, f"Sample rate must be {TRAINING_RATE} Hz.")
+    if info.subtype not in _ALLOWED_SUBTYPES:
+        return _rejected(base, f"Audio must be 16-bit PCM (got {info.subtype}).")
+    if duration_s > max_seconds:
+        return _rejected(base, f"Segment longer than {max_seconds:g}s.")
+    return base
+
+
+def _rejected(base: ValidatedWav, reason: str) -> ValidatedWav:
+    base.ok = False
+    base.reason = reason
+    return base
+
+
+@dataclass
 class QualityResult:
     ok: bool
     hard_reject: bool

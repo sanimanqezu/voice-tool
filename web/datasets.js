@@ -4,6 +4,7 @@
 import { getToken, me, signOut } from './auth.js';
 import { initHeader } from './profile-menu.js';
 import * as dsApi from './dataset-api.js';
+import { segmentsFromFile, DecodeError } from './upload-flow.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -213,6 +214,7 @@ async function onExport(dsid) {
 async function renderDetail(id) {
   const d = datasets.find((x) => x.id === id);
   if (!d) { els.detail.hidden = true; return; }
+  clearReviewUrls();
   els.detail.hidden = false;
   els.detailTitle.textContent = d.name || 'Dataset';
   const s = d.stats || {};
@@ -250,11 +252,134 @@ async function renderDetail(id) {
   segments.forEach((seg, i) => tbody.appendChild(segmentRow(d, seg, i)));
 }
 
-// Extended in Tasks 6 (upload) and 8 (record). No-op until then.
-function mountAddControls(_d) { /* upload/record controls added by later tasks */ }
+// Upload controls (Task 6); record controls added in Task 8.
+let reviewUrls = []; // object URLs for review previews, revoked on re-render
+
+function mountAddControls(d) {
+  const host = document.getElementById('ds-add-controls');
+  host.innerHTML = `
+    <div class="actions">
+      <label class="btn btn-primary" for="ds-file">Upload audio file</label>
+      <input id="ds-file" type="file" accept="audio/*" hidden>
+    </div>
+    <p id="ds-add-status" class="notice" role="status" aria-live="polite"></p>
+    <div id="ds-review"></div>`;
+  const fileInput = document.getElementById('ds-file');
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    await handleUploadFile(d, file);
+    fileInput.value = '';
+  });
+}
+
+function setAddStatus(text, kind) {
+  const el = document.getElementById('ds-add-status');
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = 'notice' + (kind ? ' notice-' + kind : '');
+}
+
+async function handleUploadFile(d, file) {
+  setAddStatus('Reading and splitting the audio...');
+  let segments;
+  try {
+    segments = await segmentsFromFile(file);
+  } catch (e) {
+    setAddStatus(e instanceof DecodeError ? e.message : 'Could not process that file.', 'error');
+    return;
+  }
+  if (!segments.length) {
+    setAddStatus('No speech found in that file. Try a clearer recording.', 'warn');
+    return;
+  }
+  setAddStatus(`Found ${segments.length} segment${segments.length === 1 ? '' : 's'}. Review the transcripts, then save.`);
+  showReview(d, segments, 'upload', file.name);
+}
+
+// Shared review + save UI, used by upload (Task 6) and record (Task 8).
+function clearReviewUrls() {
+  for (const u of reviewUrls) URL.revokeObjectURL(u);
+  reviewUrls = [];
+}
+
+function showReview(d, segments, source, originalName) {
+  const host = document.getElementById('ds-review');
+  clearReviewUrls();
+  host.innerHTML = '';
+  const list = document.createElement('ul');
+  list.className = 'ds-review-list';
+  segments.forEach((seg) => {
+    const url = URL.createObjectURL(seg.wavBlob);
+    reviewUrls.push(url);
+    const flags = [];
+    if (seg.quality.too_short) flags.push('too short');
+    if (seg.quality.clipped_pct > 1.0 || seg.quality.peak >= 0.99) flags.push('clipped');
+    const li = document.createElement('li');
+    li.className = 'ds-review-item';
+    li.innerHTML = `
+      <div class="script-meta">
+        <span class="chip"><strong>${seg.durationS.toFixed(1)}s</strong></span>
+        ${flags.length ? `<span class="chip ds-seg-flag">${flags.join(', ')}</span>` : ''}
+        <label class="chip"><input type="checkbox" data-include ${seg.include ? 'checked' : ''}> include</label>
+      </div>
+      <audio controls src="${url}"></audio>
+      <textarea data-transcript rows="2" placeholder="Type what is said in this clip"></textarea>`;
+    li.querySelector('[data-transcript]').value = seg.transcript || '';
+    li.querySelector('[data-include]').addEventListener('change', (e) => { seg.include = e.target.checked; });
+    li.querySelector('[data-transcript]').addEventListener('input', (e) => { seg.transcript = e.target.value; });
+    list.appendChild(li);
+  });
+  host.appendChild(list);
+  const saveBtn = document.createElement('button');
+  saveBtn.className = 'btn btn-primary';
+  saveBtn.textContent = 'Save segments';
+  saveBtn.addEventListener('click', () => saveReview(d, segments, source, originalName, saveBtn));
+  host.appendChild(saveBtn);
+}
+
+async function saveReview(d, segments, source, originalName, saveBtn) {
+  const chosen = segments.filter((s) => s.include);
+  if (!chosen.length) { setAddStatus('Tick at least one segment to save.', 'warn'); return; }
+  saveBtn.disabled = true;
+  setAddStatus('Saving...');
+  let session;
+  try {
+    session = await dsApi.createSession(d.id, source, originalName);
+  } catch (_) {
+    setAddStatus('Could not start a session. Try again.', 'error');
+    saveBtn.disabled = false;
+    return;
+  }
+  let saved = 0;
+  let failed = 0;
+  for (const seg of chosen) {
+    const fd = dsApi.segmentUploadForm({
+      wavBlob: seg.wavBlob,
+      transcript: seg.transcript,
+      transcriptSource: seg.transcript.trim() ? seg.transcriptSource : 'prompt',
+      durationS: seg.durationS,
+      quality: seg.quality,
+      sessionId: session.id,
+      idempotencyKey: seg.idempotencyKey,
+    });
+    try {
+      const res = await dsApi.uploadSegment(d.id, fd);
+      if (res.ok) saved++; else failed++;
+    } catch (_) { failed++; }
+  }
+  saveBtn.disabled = false;
+  clearReviewUrls();
+  document.getElementById('ds-review').innerHTML = '';
+  setAddStatus(
+    failed ? `Saved ${saved}; ${failed} could not be saved - try again to retry them.` : `Saved ${saved} segment${saved === 1 ? '' : 's'}.`,
+    failed ? 'warn' : 'ok',
+  );
+  await refresh();
+}
 
 els.create.addEventListener('submit', onCreate);
-window.addEventListener('pagehide', () => { if (playUrl) URL.revokeObjectURL(playUrl); });
+window.addEventListener('pagehide', () => { if (playUrl) URL.revokeObjectURL(playUrl); clearReviewUrls(); });
 
 async function init() {
   if (!getToken()) {

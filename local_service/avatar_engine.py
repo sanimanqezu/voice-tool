@@ -75,6 +75,18 @@ class FakeAvatarEngine:
 
 
 def load_engine(settings):
-    """Return the configured avatar engine. Deferred: the real SadTalker engine
-    lands here after the benchmark; for now the system stays honestly unavailable."""
+    """Return the configured avatar engine.
+
+    Default is the honest NotReadyAvatarEngine, so nothing claims SadTalker works.
+    The real SadTalker engine activates ONLY when the operator opts in with
+    AVATAR_ENGINE=sadtalker and a valid SADTALKER_DIR - i.e. after they have
+    installed and benchmarked it (docs/local-inference/05, 06). Even then, if the
+    directory has no inference.py, SadTalkerEngine.ready is False and the worker
+    reports unavailable rather than failing jobs."""
+    settings = settings or {}
+    if (settings.get("AVATAR_ENGINE") or "").strip().lower() == "sadtalker":
+        sadtalker_dir = settings.get("SADTALKER_DIR")
+        if sadtalker_dir:
+            from sadtalker_engine import SadTalkerEngine
+            return SadTalkerEngine(sadtalker_dir, python=settings.get("SADTALKER_PYTHON"))
     return NotReadyAvatarEngine()

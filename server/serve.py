@@ -20,11 +20,16 @@ from fastapi.staticfiles import StaticFiles
 
 import accounts
 import audio
+import avatar_audio
+import avatar_jobs
+import avatar_media
+import avatar_status
 import dataset
 import datasets as datasets_mod
 import generations
 import keepalive
 import migrate
+import portraits
 import session
 import voice_endpoint
 from auth import verify_passphrase
@@ -53,6 +58,14 @@ MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES") or 25 * 1024 * 1024)
 # set RATE_LIMIT_PER_MINUTE<=0 to disable (useful in tests/dev).
 RATE_LIMIT_PER_MINUTE = int(os.environ.get("RATE_LIMIT_PER_MINUTE") or 60)
 _RATE_WINDOW_SECONDS = 60.0
+
+# Avatar (talking-head) input/output caps. A 256px clip is only a few MB; these
+# bound a portrait, a driving-audio clip and a pushed-back video so a hostile or
+# runaway client/worker cannot exhaust the small backend host. All env-overridable.
+AVATAR_MAX_IMAGE_BYTES = int(os.environ.get("AVATAR_MAX_IMAGE_BYTES") or 10 * 1024 * 1024)
+AVATAR_MAX_AUDIO_BYTES = int(os.environ.get("AVATAR_MAX_AUDIO_BYTES") or 25 * 1024 * 1024)
+AVATAR_MAX_AUDIO_SECONDS = float(os.environ.get("AVATAR_MAX_AUDIO_SECONDS") or 120)
+AVATAR_MAX_VIDEO_BYTES = int(os.environ.get("AVATAR_MAX_VIDEO_BYTES") or 100 * 1024 * 1024)
 
 
 class UpstreamTooLarge(Exception):
@@ -530,6 +543,232 @@ def delete_generation(gid: str, account_id: str = Depends(require_account_id), s
     with _write_lock:
         generations.delete_generation(storage, account_id, gid)
     return Response(status_code=204)
+
+
+# --- Avatar (talking-head) jobs: portraits, async generation, worker pull ---
+#
+# Avatar rendering takes minutes on a 4 GB GPU, so it is a job queue, not a
+# synchronous proxy like /api/speak. The local worker authenticates with the
+# SAME account token as everything else - there is no separate worker credential
+# to leak to the frontend - and pulls jobs, uploads the finished MP4, and reports
+# status. The existing /api/speak path and voice tunnel are untouched.
+
+
+def _resolve_driving_audio(storage, account_id: str, audio_ref: dict) -> bytes:
+    """Fetch the WAV a job is driven by. Raises KeyError if the reference is dead."""
+    if isinstance(audio_ref, dict) and audio_ref.get("type") == "generation":
+        return generations.get_generation_audio(storage, account_id, audio_ref["id"])
+    return avatar_audio.get_upload(storage, account_id, audio_ref["id"])
+
+
+@app.post("/api/avatar/portraits")
+async def upload_portrait(
+    image: UploadFile = File(...),
+    account_id: str = Depends(require_account_id),
+    storage=Depends(get_storage),
+    _rl: None = Depends(rate_limit),
+):
+    data = await image.read(AVATAR_MAX_IMAGE_BYTES + 1)
+    if len(data) > AVATAR_MAX_IMAGE_BYTES:
+        return _too_large()
+    check = avatar_media.validate_portrait_image(data, max_bytes=AVATAR_MAX_IMAGE_BYTES)
+    if not check.ok:
+        return JSONResponse(status_code=400, content={"reason": check.reason})
+    with _write_lock:
+        rec = portraits.save_portrait(
+            storage, account_id, data=data, ext=check.ext,
+            content_type=check.content_type, now=_now(),
+        )
+    return JSONResponse(status_code=201, content=rec)
+
+
+@app.get("/api/avatar/portraits")
+def list_portraits_route(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    return {"portraits": portraits.list_portraits(storage, account_id)}
+
+
+@app.get("/api/avatar/portraits/{pid}")
+def get_portrait_route(pid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        data, ctype = portraits.get_portrait(storage, account_id, pid)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "portrait not found"})
+    return Response(content=data, media_type=ctype)
+
+
+@app.delete("/api/avatar/portraits/{pid}")
+def delete_portrait_route(pid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    with _write_lock:
+        portraits.delete_portrait(storage, account_id, pid)
+    return Response(status_code=204)
+
+
+@app.post("/api/avatar/audio")
+async def upload_driving_audio(
+    audio_file: UploadFile = File(..., alias="audio"),
+    account_id: str = Depends(require_account_id),
+    storage=Depends(get_storage),
+    _rl: None = Depends(rate_limit),
+):
+    data = await audio_file.read(AVATAR_MAX_AUDIO_BYTES + 1)
+    if len(data) > AVATAR_MAX_AUDIO_BYTES:
+        return _too_large()
+    check = avatar_media.validate_driving_wav(
+        data, max_seconds=AVATAR_MAX_AUDIO_SECONDS, max_bytes=AVATAR_MAX_AUDIO_BYTES
+    )
+    if not check.ok:
+        return JSONResponse(status_code=400, content={"reason": check.reason})
+    with _write_lock:
+        aid = avatar_audio.save_upload(storage, account_id, data, _now())
+    return JSONResponse(status_code=201, content={"id": aid, "type": "upload"})
+
+
+@app.post("/api/avatar/generate")
+def avatar_generate(account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
+    if not isinstance(body, dict):
+        return JSONResponse(status_code=422, content={"reason": "invalid body"})
+    audio_ref = body.get("audio")
+    portrait_id = body.get("portrait_id")
+    try:
+        avatar_jobs._validate_audio(audio_ref)
+    except avatar_jobs.InvalidJob as e:
+        return JSONResponse(status_code=422, content={"reason": str(e)})
+    # Fail fast if the referenced inputs are not this account's.
+    try:
+        _resolve_driving_audio(storage, account_id, audio_ref)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "audio not found"})
+    try:
+        portraits.get_portrait(storage, account_id, portrait_id)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "portrait not found"})
+    try:
+        with _write_lock:
+            job = avatar_jobs.create_job(
+                storage, account_id, audio=audio_ref, portrait_id=portrait_id,
+                resolution=body.get("resolution", 256), settings=body.get("settings"), now=_now(),
+            )
+    except avatar_jobs.InvalidJob as e:
+        return JSONResponse(status_code=422, content={"reason": str(e)})
+    return JSONResponse(status_code=201, content=avatar_jobs.public_job(job))
+
+
+@app.get("/api/avatar/jobs")
+def list_avatar_jobs(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    return {"jobs": [avatar_jobs.public_job(j) for j in avatar_jobs.list_jobs(storage, account_id)]}
+
+
+@app.get("/api/avatar/jobs/{jid}")
+def get_avatar_job(jid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        job = avatar_jobs.get_job(storage, account_id, jid)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "job not found"})
+    return avatar_jobs.public_job(job)
+
+
+@app.get("/api/avatar/jobs/{jid}/audio")
+def get_avatar_job_audio(jid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        job = avatar_jobs.get_job(storage, account_id, jid)
+        wav = _resolve_driving_audio(storage, account_id, job["audio"])
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "audio not found"})
+    return Response(content=wav, media_type="audio/wav")
+
+
+@app.get("/api/avatar/jobs/{jid}/video")
+def get_avatar_video(jid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        mp4 = avatar_jobs.get_video(storage, account_id, jid)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "video not ready"})
+    return Response(
+        content=mp4, media_type="video/mp4",
+        headers={"Content-Disposition": f'inline; filename="avatar-{jid}.mp4"'},
+    )
+
+
+@app.delete("/api/avatar/jobs/{jid}")
+def delete_avatar_job(jid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        job = avatar_jobs.get_job(storage, account_id, jid)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "job not found"})
+    with _write_lock:
+        if job["status"] in avatar_jobs.ACTIVE:
+            job = avatar_jobs.cancel_job(storage, account_id, jid, _now())
+            return avatar_jobs.public_job(job)
+        avatar_jobs.delete_job(storage, account_id, jid)
+    return Response(status_code=204)
+
+
+@app.get("/api/avatar/status")
+def avatar_status_route(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    """Whether this account's local avatar worker is online with a ready engine.
+    The UI gates talking-video generation on this so it never pretends to render
+    while the engine is unavailable."""
+    return avatar_status.status(storage, account_id, _now())
+
+
+@app.post("/api/avatar/worker/heartbeat")
+def worker_announce(account_id: str = Depends(require_account_id), body: Any = Body(default=None), storage=Depends(get_storage)):
+    engine_ready = bool(body.get("engine_ready")) if isinstance(body, dict) else False
+    with _write_lock:
+        avatar_status.register(storage, account_id, _now(), engine_ready)
+    return {"ok": True}
+
+
+@app.post("/api/avatar/worker/claim")
+def worker_claim(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    with _write_lock:
+        job = avatar_jobs.claim_next(storage, account_id, _now())
+    if job is None:
+        return Response(status_code=204)
+    return job  # full record: the worker needs the audio/portrait references
+
+
+@app.post("/api/avatar/worker/jobs/{jid}/heartbeat")
+def worker_heartbeat(jid: str, account_id: str = Depends(require_account_id), body: Any = Body(default=None), storage=Depends(get_storage)):
+    progress = body.get("progress") if isinstance(body, dict) else None
+    try:
+        with _write_lock:
+            job = avatar_jobs.heartbeat(storage, account_id, jid, _now(), progress=progress)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "job not found"})
+    return {"cancel_requested": bool(job.get("cancel_requested")), "status": job["status"]}
+
+
+@app.post("/api/avatar/worker/jobs/{jid}/complete")
+async def worker_complete(
+    jid: str,
+    video: UploadFile = File(...),
+    account_id: str = Depends(require_account_id),
+    storage=Depends(get_storage),
+):
+    data = await video.read(AVATAR_MAX_VIDEO_BYTES + 1)
+    if len(data) > AVATAR_MAX_VIDEO_BYTES:
+        return _too_large()
+    try:
+        with _write_lock:
+            job = avatar_jobs.complete_job(storage, account_id, jid, video_bytes=data, now=_now())
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "job not found"})
+    return avatar_jobs.public_job(job)
+
+
+@app.post("/api/avatar/worker/jobs/{jid}/fail")
+def worker_fail(jid: str, account_id: str = Depends(require_account_id), body: Any = Body(...), storage=Depends(get_storage)):
+    error = body.get("error") if isinstance(body, dict) else None
+    recoverable = bool(body.get("recoverable")) if isinstance(body, dict) else False
+    if not isinstance(error, str) or not error:
+        return JSONResponse(status_code=422, content={"reason": "error is required"})
+    try:
+        with _write_lock:
+            job = avatar_jobs.fail_job(storage, account_id, jid, error=error, now=_now(), recoverable=recoverable)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "job not found"})
+    return avatar_jobs.public_job(job)
 
 
 # --- Dataset manager (Phase 3): datasets -> sessions -> segments ---

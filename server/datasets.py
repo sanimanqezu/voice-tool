@@ -394,6 +394,17 @@ def delete_segment(storage, account_id: str, dataset_id: str, segment_id: str) -
     get_segment(storage, account_id, dataset_id, segment_id)  # raise SegmentNotFound if absent
     storage.delete(_segment_audio_key(account_id, dataset_id, segment_id))
     storage.delete(_segment_json_key(account_id, dataset_id, segment_id))
+    # Drop idempotency entries pointing at this segment. Otherwise a re-upload with
+    # the same key is reported as a duplicate of a segment that no longer exists --
+    # a silently lost segment on the resume-after-refresh flow.
+    manifest = get_manifest(storage, account_id, dataset_id)
+    idem = manifest.get("idempotency", {})
+    stale = [k for k, v in idem.items() if v.get("segment_id") == segment_id]
+    if stale:
+        for k in stale:
+            del idem[k]
+        manifest["idempotency"] = idem
+        _save_manifest(storage, account_id, manifest)
     rebuild_stats(storage, account_id, dataset_id)
 
 

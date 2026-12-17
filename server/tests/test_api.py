@@ -818,3 +818,22 @@ def test_migrate_endpoint_imports_legacy(client):
     assert r.status_code == 200 and r.json()["report"]["imported"] == 1
     names = [d["name"] for d in client.get("/api/datasets", headers=h).json()["datasets"]]
     assert "Imported voice" in names
+
+
+def test_speak_save_runs_under_write_lock(client, monkeypatch):
+    # The generations index is a read-modify-write; like delete_generation it must
+    # hold _write_lock so concurrent /api/speak saves for one account can't lost-update.
+    import serve
+    monkeypatch.setattr(serve, "_post_speak", lambda url, text, passphrase: b"RIFFwav")
+    held = {"locked_during_save": False}
+    real_save = serve.generations.save_generation
+
+    def _save(*a, **k):
+        held["locked_during_save"] = serve._write_lock.locked()
+        return real_save(*a, **k)
+
+    monkeypatch.setattr(serve.generations, "save_generation", _save)
+    _register(client)
+    r = client.post("/api/speak", json={"text": "hello"}, headers=auth_h(client))
+    assert r.status_code == 200
+    assert held["locked_during_save"] is True

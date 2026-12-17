@@ -501,7 +501,10 @@ async def speak(
         return JSONResponse(status_code=502, content={"reason": "voice upstream error"})
     # Persist to the account's audio library, best-effort: a save failure must not
     # change the 200 audio response. The header tells the browser whether it saved.
-    saved = generations.save_generation(storage, account_id, text=text, wav_bytes=wav, now=_now())
+    # Held under _write_lock like every other index write (the index is a
+    # read-modify-write + prune, so concurrent saves would otherwise lost-update).
+    with _write_lock:
+        saved = generations.save_generation(storage, account_id, text=text, wav_bytes=wav, now=_now())
     return Response(
         content=wav, media_type="audio/wav",
         headers={"X-Library-Saved": "true" if saved else "false"},

@@ -182,6 +182,25 @@ def test_delete_segment_refreshes_rollup(storage):
         datasets.get_segment_audio(storage, "a", d["id"], seg["id"])
 
 
+def test_delete_segment_clears_idempotency_so_same_key_recreates(storage):
+    # After a segment is deleted, re-uploading with the SAME key + payload must
+    # create a real, fetchable segment -- not report duplicate:True at a dead id.
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)
+    body = dict(
+        wav_bytes=wav(3.0), transcript="hi there", transcript_source="typed",
+        duration_s=3.0, quality=clean_quality(), session_id=s["id"],
+        idempotency_key="k1", now=2.0,
+    )
+    first = datasets.add_segment(storage, "a", d["id"], **body)
+    datasets.delete_segment(storage, "a", d["id"], first["id"])
+    again = datasets.add_segment(storage, "a", d["id"], **body)
+    assert again["duplicate"] is False
+    assert again["id"] != first["id"]
+    assert datasets.get_segment_audio(storage, "a", d["id"], again["id"]) == wav(3.0)
+    assert len(datasets.list_segments(storage, "a", d["id"])) == 1
+
+
 def test_list_datasets_reflects_updated_stats(storage):
     d = datasets.create_dataset(storage, "a", "A", now=1.0)
     s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)

@@ -289,14 +289,16 @@ function wireRecordButton(d) {
       // Stop and segment.
       btn.disabled = true;
       setAddStatus('Processing the recording...');
-      let segments = [];
+      let segments = null;
+      let errored = false;
       try { segments = await recordFlow.stopAndSegment(); }
-      catch (_) { setAddStatus('Could not process the recording.', 'error'); }
+      catch (_) { errored = true; }
       recordFlow = null;
       btn.textContent = 'Record';
       btn.disabled = false;
       if (level) level.hidden = true;
-      if (!segments.length) { setAddStatus('No speech detected in that take.', 'warn'); return; }
+      if (errored) { setAddStatus('Could not process the recording. Try again.', 'error'); return; }
+      if (!segments || !segments.length) { setAddStatus('No speech detected in that take.', 'warn'); return; }
       setAddStatus(`Found ${segments.length} segment${segments.length === 1 ? '' : 's'}. Review the transcripts, then save.`);
       showReview(d, segments, 'record', null);
       return;
@@ -437,7 +439,7 @@ async function saveReview(d, segments, source, originalName, saveBtn) {
     const fd = dsApi.segmentUploadForm({
       wavBlob: seg.wavBlob,
       transcript: seg.transcript,
-      transcriptSource: seg.transcript.trim() ? seg.transcriptSource : 'prompt',
+      transcriptSource: seg.transcript.trim() ? seg.transcriptSource : 'typed',
       durationS: seg.durationS,
       quality: seg.quality,
       sessionId: session.id,
@@ -445,17 +447,29 @@ async function saveReview(d, segments, source, originalName, saveBtn) {
     });
     try {
       const res = await dsApi.uploadSegment(d.id, fd);
-      if (res.ok) saved++; else failed++;
+      if (res.ok) { saved++; seg.saved = true; } else failed++;
     } catch (_) { failed++; }
   }
   saveBtn.disabled = false;
-  clearReviewUrls();
-  document.getElementById('ds-review').innerHTML = '';
+  // Keep every not-yet-saved segment (failed or still unchecked) in memory with
+  // its ORIGINAL idempotency key, so a retry reuses keys and the backend dedupes
+  // instead of double-inserting the ones that already landed.
+  const remaining = segments.filter((s) => !s.saved);
+  if (!remaining.length) {
+    clearReviewUrls();
+    document.getElementById('ds-review').innerHTML = '';
+    setAddStatus(`Saved ${saved} segment${saved === 1 ? '' : 's'}.`, 'ok');
+    await refresh();
+    return;
+  }
+  // Something did not save. Leave a working review mounted to retry from.
   setAddStatus(
-    failed ? `Saved ${saved}; ${failed} could not be saved - try again to retry them.` : `Saved ${saved} segment${saved === 1 ? '' : 's'}.`,
-    failed ? 'warn' : 'ok',
+    saved
+      ? `Saved ${saved}; ${failed} could not be saved. Press Save segments again to retry just those.`
+      : `Could not save ${failed} segment${failed === 1 ? '' : 's'}. Check your connection and press Save segments again.`,
+    saved ? 'warn' : 'error',
   );
-  await refresh();
+  if (saved) showReview(d, remaining, source, originalName); // drop the saved ones from the list
 }
 
 els.create.addEventListener('submit', onCreate);

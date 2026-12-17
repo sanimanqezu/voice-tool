@@ -15,8 +15,14 @@ function when(ts) {
 async function play(container, id) {
   try {
     const url = await dsApi.generationAudioObjectUrl(id);
-    urls.push(url);
     const audio = container.querySelector('[data-lib-player]');
+    // Revoke the previously-played clip's URL so repeated plays don't accumulate.
+    if (audio.src && audio.src.startsWith('blob:')) {
+      URL.revokeObjectURL(audio.src);
+      const i = urls.indexOf(audio.src);
+      if (i !== -1) urls.splice(i, 1);
+    }
+    urls.push(url);
     audio.hidden = false;
     audio.src = url;
     audio.play().catch(() => {});

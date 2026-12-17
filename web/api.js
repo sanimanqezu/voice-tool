@@ -22,6 +22,9 @@ export async function api(path, options = {}) {
   }
   if (res.status === 401) {
     clearToken();
+    // Token missing/expired: send the user back to the booth to sign in again.
+    // (Callers catch AuthError too, but the redirect is the reliable recovery.)
+    if (typeof window !== 'undefined' && window.location) window.location.href = '/';
     throw new AuthError('unauthorized');
   }
   return res;

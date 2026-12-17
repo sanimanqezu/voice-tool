@@ -24,6 +24,17 @@ export function initHeader(account, opts = {}) {
   const menu = header.querySelector('[data-profile-menu]');
   const signOut = header.querySelector('[data-signout]');
 
+  // Make the dataset manager reachable from every page that shows the header.
+  if (menu && !menu.querySelector('[data-ds-link]')) {
+    const link = document.createElement('a');
+    link.className = 'profile-item';
+    link.href = '/datasets';
+    link.setAttribute('role', 'menuitem');
+    link.setAttribute('data-ds-link', '');
+    link.textContent = 'Dataset manager';
+    menu.insertBefore(link, menu.firstChild);
+  }
+
   if (avatar) avatar.textContent = initials(account.name, account.email);
   if (menuName) menuName.textContent = account.name || '';
   if (menuEmail) menuEmail.textContent = account.email || '';

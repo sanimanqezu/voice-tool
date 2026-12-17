@@ -21,6 +21,15 @@ def raising_delete_for(substr, storage):
     return _delete
 
 
+def wav(seconds):
+    """Deterministic opaque bytes whose content differs by duration (for checksums)."""
+    return b"RIFF" + (b"\x01" * int(seconds * 100))
+
+
+def clean_quality():
+    return {"rms": 0.1, "peak": 0.5, "clipped_pct": 0.0, "silence_ratio": 0.1, "too_short": False}
+
+
 def test_create_then_list_returns_dataset_with_empty_stats(storage):
     d = datasets.create_dataset(storage, "acc1", "My Voice v1", now=1000.0)
     assert d["name"] == "My Voice v1" and d["active"] is True
@@ -83,3 +92,106 @@ def test_delete_clean_removes_index_entry_and_objects(storage):
     assert report["failed"] == [] and report["deleted"] >= 2
     assert datasets.list_datasets(storage, "acc1") == []
     assert storage.list(datasets.dataset_prefix("acc1", d["id"])) == []
+
+
+# --- Task 2: sessions + segments ---
+
+
+def test_add_segment_updates_rollup(storage):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "upload", "memo.m4a", now=1.0)
+    datasets.add_segment(
+        storage, "a", d["id"], wav_bytes=wav(3.0), transcript="hello there",
+        transcript_source="typed", duration_s=3.0, quality=clean_quality(),
+        session_id=s["id"], idempotency_key="k1", now=2.0,
+    )
+    m = datasets.get_manifest(storage, "a", d["id"])
+    assert m["stats"]["segment_count"] == 1
+    assert abs(m["stats"]["total_seconds"] - 3.0) < 1e-6
+    assert m["stats"]["usable_seconds"] == pytest.approx(3.0)
+
+
+def test_same_idempotency_key_same_payload_returns_existing(storage):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)
+    body = dict(
+        wav_bytes=wav(3.0), transcript="x", transcript_source="typed",
+        duration_s=3.0, quality=clean_quality(), session_id=s["id"],
+        idempotency_key="dup", now=2.0,
+    )
+    first = datasets.add_segment(storage, "a", d["id"], **body)
+    second = datasets.add_segment(storage, "a", d["id"], **body)
+    assert second["id"] == first["id"] and second["duplicate"] is True
+    assert len(datasets.list_segments(storage, "a", d["id"])) == 1
+
+
+def test_same_key_different_payload_conflicts(storage):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)
+    datasets.add_segment(
+        storage, "a", d["id"], wav_bytes=wav(3.0), transcript="x",
+        transcript_source="typed", duration_s=3.0, quality=clean_quality(),
+        session_id=s["id"], idempotency_key="k", now=2.0,
+    )
+    with pytest.raises(datasets.IdempotencyConflict):
+        datasets.add_segment(
+            storage, "a", d["id"], wav_bytes=wav(4.0), transcript="y",
+            transcript_source="typed", duration_s=4.0, quality=clean_quality(),
+            session_id=s["id"], idempotency_key="k", now=3.0,
+        )
+
+
+def test_update_transcript_marks_reviewed(storage):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)
+    seg = datasets.add_segment(
+        storage, "a", d["id"], wav_bytes=wav(3.0), transcript="draft",
+        transcript_source="whisper", duration_s=3.0, quality=clean_quality(),
+        session_id=s["id"], idempotency_key="k1", now=2.0,
+    )
+    updated = datasets.update_transcript(storage, "a", d["id"], seg["id"], "corrected text", now=5.0)
+    assert updated["reviewed"] is True and updated["transcript_source"] == "typed"
+    assert datasets.get_segment(storage, "a", d["id"], seg["id"])["transcript"] == "corrected text"
+
+
+def test_delete_segment_refreshes_rollup(storage):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)
+    seg = datasets.add_segment(
+        storage, "a", d["id"], wav_bytes=wav(3.0), transcript="hi there",
+        transcript_source="typed", duration_s=3.0, quality=clean_quality(),
+        session_id=s["id"], idempotency_key="k1", now=2.0,
+    )
+    datasets.delete_segment(storage, "a", d["id"], seg["id"])
+    assert datasets.list_segments(storage, "a", d["id"]) == []
+    assert datasets.get_manifest(storage, "a", d["id"])["stats"]["segment_count"] == 0
+    with pytest.raises(datasets.SegmentNotFound):
+        datasets.get_segment_audio(storage, "a", d["id"], seg["id"])
+
+
+def test_list_datasets_reflects_updated_stats(storage):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)
+    datasets.add_segment(
+        storage, "a", d["id"], wav_bytes=wav(3.0), transcript="hi there",
+        transcript_source="typed", duration_s=3.0, quality=clean_quality(),
+        session_id=s["id"], idempotency_key="k1", now=2.0,
+    )
+    entry = datasets.list_datasets(storage, "a")[0]
+    assert entry["stats"]["segment_count"] == 1
+
+
+def test_is_usable_rules():
+    q = clean_quality()
+    assert datasets.is_usable({"transcript": "hi", "duration_s": 5.0, "quality": q}, min_s=3.0, max_s=12.0)
+    assert not datasets.is_usable({"transcript": "", "duration_s": 5.0, "quality": q}, min_s=3.0, max_s=12.0)
+    assert not datasets.is_usable({"transcript": "hi", "duration_s": 2.0, "quality": q}, min_s=3.0, max_s=12.0)
+    clipped = {**q, "clipped_pct": 5.0}
+    assert not datasets.is_usable({"transcript": "hi", "duration_s": 5.0, "quality": clipped}, min_s=3.0, max_s=12.0)
+
+
+def test_put_session_original_stored_under_session(storage):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "upload", "memo.m4a", now=1.0)
+    key = datasets.put_session_original(storage, "a", d["id"], s["id"], b"rawbytes", "m4a")
+    assert key.endswith("/original.m4a") and storage.get(key) == b"rawbytes"

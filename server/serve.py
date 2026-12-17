@@ -22,6 +22,7 @@ import accounts
 import audio
 import dataset
 import datasets as datasets_mod
+import generations
 import keepalive
 import session
 import voice_endpoint
@@ -189,7 +190,7 @@ if _cors_origins:
         allow_origins=_cors_origins,
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["X-Voice-Passphrase", "Authorization", "Content-Type"],
-        expose_headers=["Content-Disposition"],
+        expose_headers=["Content-Disposition", "X-Library-Saved"],
     )
 
 
@@ -497,7 +498,34 @@ async def speak(
         return JSONResponse(status_code=502, content={"reason": "voice unreachable - is the Colab tab still open?"})
     except Exception:
         return JSONResponse(status_code=502, content={"reason": "voice upstream error"})
+    # Persist to the account's audio library, best-effort: a save failure must not
+    # change the 200 audio response. The header tells the browser whether it saved.
+    saved = generations.save_generation(storage, account_id, text=text, wav_bytes=wav, now=_now())
+    return Response(
+        content=wav, media_type="audio/wav",
+        headers={"X-Library-Saved": "true" if saved else "false"},
+    )
+
+
+@app.get("/api/generations")
+def list_generations(account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    return {"generations": generations.list_generations(storage, account_id)}
+
+
+@app.get("/api/generations/{gid}/audio")
+def get_generation_audio(gid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        wav = generations.get_generation_audio(storage, account_id, gid)
+    except KeyError:
+        return JSONResponse(status_code=404, content={"reason": "generation not found"})
     return Response(content=wav, media_type="audio/wav")
+
+
+@app.delete("/api/generations/{gid}")
+def delete_generation(gid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    with _write_lock:
+        generations.delete_generation(storage, account_id, gid)
+    return Response(status_code=204)
 
 
 # --- Dataset manager (Phase 3): datasets -> sessions -> segments ---

@@ -762,3 +762,43 @@ def test_export_endpoint_streams_zip(client):
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
     assert "dataset/metadata.csv" in names
     assert any(n.startswith("dataset/masters/") for n in names)
+
+
+# --- Task 6: generation persistence + library ---
+
+
+def test_speak_sets_library_saved_header(client, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "_post_speak", lambda url, text, passphrase: b"RIFFwav")
+    _register(client)
+    r = client.post("/api/speak", json={"text": "hello"}, headers=auth_h(client))
+    assert r.status_code == 200 and r.content == b"RIFFwav"
+    assert r.headers["X-Library-Saved"] == "true"
+    gens = client.get("/api/generations", headers=auth_h(client)).json()["generations"]
+    assert len(gens) == 1
+
+
+def test_speak_still_returns_audio_when_library_save_fails(client, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "_post_speak", lambda url, text, passphrase: b"RIFFwav")
+    monkeypatch.setattr(serve.generations, "save_generation", lambda *a, **k: None)
+    _register(client)
+    r = client.post("/api/speak", json={"text": "hello"}, headers=auth_h(client))
+    assert r.status_code == 200 and r.content == b"RIFFwav"
+    assert r.headers["X-Library-Saved"] == "false"
+
+
+def test_generation_audio_and_delete_endpoints(client, monkeypatch):
+    import serve
+    monkeypatch.setattr(serve, "_post_speak", lambda url, text, passphrase: b"RIFFwav")
+    _register(client)
+    client.post("/api/speak", json={"text": "hello"}, headers=auth_h(client))
+    gid = client.get("/api/generations", headers=auth_h(client)).json()["generations"][0]["id"]
+    a = client.get(f"/api/generations/{gid}/audio", headers=auth_h(client))
+    assert a.status_code == 200 and a.content == b"RIFFwav"
+    assert client.delete(f"/api/generations/{gid}", headers=auth_h(client)).status_code == 204
+    assert client.get("/api/generations", headers=auth_h(client)).json()["generations"] == []
+
+
+def test_generation_audio_404_when_missing(client):
+    assert client.get("/api/generations/deadbeef/audio", headers=auth_h(client)).status_code == 404

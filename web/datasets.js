@@ -6,6 +6,7 @@ import { initHeader } from './profile-menu.js';
 import * as dsApi from './dataset-api.js';
 import { segmentsFromFile, DecodeError } from './upload-flow.js';
 import { transcribeSegments } from './transcribe.js';
+import { createRecordFlow } from './record-flow.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -262,6 +263,8 @@ function mountAddControls(d) {
     <div class="actions">
       <label class="btn btn-primary" for="ds-file">Upload audio file</label>
       <input id="ds-file" type="file" accept="audio/*" hidden>
+      <button class="btn btn-ghost" id="ds-record" type="button">Record</button>
+      <span id="ds-rec-level" class="chip" hidden>level: <strong id="ds-rec-rms">0</strong></span>
     </div>
     <p id="ds-add-status" class="notice" role="status" aria-live="polite"></p>
     <div id="ds-review"></div>`;
@@ -271,6 +274,46 @@ function mountAddControls(d) {
     if (!file) return;
     await handleUploadFile(d, file);
     fileInput.value = '';
+  });
+  wireRecordButton(d);
+}
+
+let recordFlow = null;
+
+function wireRecordButton(d) {
+  const btn = document.getElementById('ds-record');
+  const level = document.getElementById('ds-rec-level');
+  const rms = document.getElementById('ds-rec-rms');
+  btn.addEventListener('click', async () => {
+    if (recordFlow && recordFlow.recording) {
+      // Stop and segment.
+      btn.disabled = true;
+      setAddStatus('Processing the recording...');
+      let segments = [];
+      try { segments = await recordFlow.stopAndSegment(); }
+      catch (_) { setAddStatus('Could not process the recording.', 'error'); }
+      recordFlow = null;
+      btn.textContent = 'Record';
+      btn.disabled = false;
+      if (level) level.hidden = true;
+      if (!segments.length) { setAddStatus('No speech detected in that take.', 'warn'); return; }
+      setAddStatus(`Found ${segments.length} segment${segments.length === 1 ? '' : 's'}. Review the transcripts, then save.`);
+      showReview(d, segments, 'record', null);
+      return;
+    }
+    // Start.
+    recordFlow = createRecordFlow();
+    recordFlow.onLevel((v) => { if (rms) rms.textContent = v.toFixed(2); });
+    try {
+      await recordFlow.start();
+    } catch (e) {
+      recordFlow = null;
+      setAddStatus(e && e.message ? e.message : 'Could not start recording. Allow microphone access.', 'error');
+      return;
+    }
+    btn.textContent = 'Stop recording';
+    if (level) level.hidden = false;
+    setAddStatus('Recording... speak naturally, then press Stop.');
   });
 }
 

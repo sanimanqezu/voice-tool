@@ -9,8 +9,10 @@ manifest. The index is the authority for which dataset is `active`.
 import hashlib
 import json
 import secrets
+import zipfile
 
 from accounts import account_base
+from dataset import _Sink
 
 DEFAULT_SEGMENT_CONFIG = {"min_s": 3.0, "target_s": 8.0, "max_s": 12.0}
 
@@ -391,3 +393,48 @@ def delete_segment(storage, account_id: str, dataset_id: str, segment_id: str) -
     storage.delete(_segment_audio_key(account_id, dataset_id, segment_id))
     storage.delete(_segment_json_key(account_id, dataset_id, segment_id))
     rebuild_stats(storage, account_id, dataset_id)
+
+
+# --- export ---
+
+
+def _flatten(text: str) -> str:
+    parts = text.splitlines()
+    return " ".join(parts) if parts else text
+
+
+def build_export_stream(storage, account_id: str, dataset_id: str):
+    """Stream a zip rooted at ``dataset/`` with metadata.csv + wavs/ + masters/,
+    holding one object in memory at a time. Only usable segments are included,
+    renumbered clip_0001.. in the segments' (created_at, id) order. wavs/ and
+    masters/ carry the same 24 kHz bytes so today's Colab notebook - which reads
+    audio from masters/ - consumes the export unmodified.
+    """
+    manifest = get_manifest(storage, account_id, dataset_id)
+    cfg = manifest.get("segment_config", DEFAULT_SEGMENT_CONFIG)
+    usable = [
+        s for s in list_segments(storage, account_id, dataset_id)
+        if is_usable(s, min_s=cfg["min_s"], max_s=cfg["max_s"])
+    ]
+    metadata = "".join(
+        "wavs/clip_%04d.wav|%s\n" % (i, _flatten(seg.get("transcript") or ""))
+        for i, seg in enumerate(usable, start=1)
+    ).encode("utf-8")
+
+    sink = _Sink()
+    with zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("dataset/metadata.csv", metadata)
+        chunk = sink.drain()
+        if chunk:
+            yield chunk
+        for i, seg in enumerate(usable, start=1):
+            name = "clip_%04d.wav" % i
+            audio_bytes = get_segment_audio(storage, account_id, dataset_id, seg["id"])
+            for folder in ("wavs", "masters"):
+                zf.writestr("dataset/%s/%s" % (folder, name), audio_bytes)
+                chunk = sink.drain()
+                if chunk:
+                    yield chunk
+    tail = sink.drain()
+    if tail:
+        yield tail

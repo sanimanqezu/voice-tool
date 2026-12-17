@@ -618,6 +618,19 @@ async def add_segment(
     return JSONResponse(status_code=201, content=result)
 
 
+@app.get("/api/datasets/{dsid}/export")
+def export_dataset(dsid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
+    try:
+        datasets_mod.get_manifest(storage, account_id, dsid)
+    except datasets_mod.DatasetNotFound:
+        return JSONResponse(status_code=404, content={"reason": "dataset not found"})
+    return StreamingResponse(
+        datasets_mod.build_export_stream(storage, account_id, dsid),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="voice-dataset.zip"'},
+    )
+
+
 @app.get("/api/datasets/{dsid}/segments")
 def list_segments(dsid: str, account_id: str = Depends(require_account_id), storage=Depends(get_storage)):
     try:

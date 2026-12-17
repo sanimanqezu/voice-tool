@@ -1,7 +1,20 @@
+import io
+import zipfile
+
 import pytest
 
 import datasets
 from storage import LocalStorage
+
+
+def _zip_names(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        return zf.namelist()
+
+
+def _read_in_zip(data, name):
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        return zf.read(name)
 
 
 @pytest.fixture
@@ -195,3 +208,49 @@ def test_put_session_original_stored_under_session(storage):
     s = datasets.create_session(storage, "a", d["id"], "upload", "memo.m4a", now=1.0)
     key = datasets.put_session_original(storage, "a", d["id"], s["id"], b"rawbytes", "m4a")
     assert key.endswith("/original.m4a") and storage.get(key) == b"rawbytes"
+
+
+# --- Task 5: Colab-compatible export ---
+
+
+def _usable_dataset_with(storage, n=2, extra_untranscribed=False):
+    d = datasets.create_dataset(storage, "a", "A", now=1.0)
+    s = datasets.create_session(storage, "a", d["id"], "record", None, now=1.0)
+    for i in range(n):
+        datasets.add_segment(
+            storage, "a", d["id"], wav_bytes=wav(3.0 + i), transcript=f"line {i}",
+            transcript_source="typed", duration_s=3.0, quality=clean_quality(),
+            session_id=s["id"], idempotency_key=f"k{i}", now=2.0 + i,
+        )
+    if extra_untranscribed:
+        datasets.add_segment(
+            storage, "a", d["id"], wav_bytes=wav(9.0), transcript="",
+            transcript_source="whisper", duration_s=3.0, quality=clean_quality(),
+            session_id=s["id"], idempotency_key="k9", now=9.0,
+        )
+    return d["id"]
+
+
+def test_export_has_metadata_wavs_and_masters(storage):
+    dsid = _usable_dataset_with(storage, n=2, extra_untranscribed=True)
+    names = _zip_names(b"".join(datasets.build_export_stream(storage, "a", dsid)))
+    assert "dataset/metadata.csv" in names
+    assert sum(n.startswith("dataset/wavs/") for n in names) == 2
+    assert sum(n.startswith("dataset/masters/") for n in names) == 2
+
+
+def test_export_metadata_lines_match_masters(storage):
+    dsid = _usable_dataset_with(storage, n=2)
+    data = b"".join(datasets.build_export_stream(storage, "a", dsid))
+    names = _zip_names(data)
+    meta = _read_in_zip(data, "dataset/metadata.csv").decode().splitlines()
+    assert len(meta) == 2
+    for line in meta:
+        name = line.split("|")[0].split("/")[-1]
+        assert f"dataset/masters/{name}" in names
+
+
+def test_export_is_deterministic_and_renumbered(storage):
+    dsid = _usable_dataset_with(storage, n=2)
+    names = sorted(_zip_names(b"".join(datasets.build_export_stream(storage, "a", dsid))))
+    assert "dataset/wavs/clip_0001.wav" in names and "dataset/wavs/clip_0002.wav" in names

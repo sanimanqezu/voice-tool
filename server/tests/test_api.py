@@ -749,3 +749,16 @@ def test_delete_partial_failure_keeps_dataset(client, monkeypatch):
     assert r.status_code == 409 and r.json()["failed"]
     listed = client.get("/api/datasets", headers=h).json()["datasets"]
     assert any(d["id"] == dsid for d in listed)
+
+
+def test_export_endpoint_streams_zip(client):
+    h = auth_h(client)
+    dsid = _mk_dataset(client, h)
+    sid = _mk_session(client, h, dsid)
+    files = {"audio": ("s.wav", wav24(3.0), "audio/wav")}
+    client.post(f"/api/datasets/{dsid}/segments", files=files, data=seg_fields(sid), headers=h)
+    r = client.get(f"/api/datasets/{dsid}/export", headers=h)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert "dataset/metadata.csv" in names
+    assert any(n.startswith("dataset/masters/") for n in names)

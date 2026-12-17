@@ -83,7 +83,8 @@ class SadTalkerEngine:
                 self._python, self._script, image_path, audio_path, result_dir,
                 resolution, settings.get("still", True),
             )
-            env_note = os.environ.get("PYTORCH_CUDA_ALLOC_CONF")  # set by the worker shell
+            # PYTORCH_CUDA_ALLOC_CONF is set in the worker's shell and inherited
+            # by this subprocess automatically - no need to read it here.
             proc = self._runner(cmd, cwd=self._dir)
             if getattr(proc, "returncode", 1) != 0:
                 raise self._classify_error(getattr(proc, "stderr", ""))
@@ -93,6 +94,5 @@ class SadTalkerEngine:
             if not produced:
                 raise AvatarError("SadTalker produced no video (check inputs and checkpoints)")
             shutil.copyfile(produced, out_path)
-            _ = env_note  # referenced so the alloc-conf reminder is not linted away
         finally:
             shutil.rmtree(result_dir, ignore_errors=True)

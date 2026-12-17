@@ -45,6 +45,7 @@ export async function buildSegments(samples, sampleRate, config = DEFAULT_SEGMEN
     return {
       index: i,
       wavBlob: new Blob([wavBytes], { type: 'audio/wav' }),
+      samples: new Float32Array(slice), // 24 kHz mono, kept for in-browser transcription
       durationS: r.durationS,
       quality: computeQuality(slice, TRAINING_RATE, config),
       transcript: '',

@@ -5,6 +5,7 @@ import { getToken, me, signOut } from './auth.js';
 import { initHeader } from './profile-menu.js';
 import * as dsApi from './dataset-api.js';
 import { segmentsFromFile, DecodeError } from './upload-flow.js';
+import { transcribeSegments } from './transcribe.js';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -324,18 +325,54 @@ function showReview(d, segments, source, originalName) {
         <label class="chip"><input type="checkbox" data-include ${seg.include ? 'checked' : ''}> include</label>
       </div>
       <audio controls src="${url}"></audio>
-      <textarea data-transcript rows="2" placeholder="Type what is said in this clip"></textarea>`;
+      <textarea data-transcript data-seg="${seg.index}" rows="2" placeholder="Type what is said in this clip"></textarea>`;
     li.querySelector('[data-transcript]').value = seg.transcript || '';
     li.querySelector('[data-include]').addEventListener('change', (e) => { seg.include = e.target.checked; });
     li.querySelector('[data-transcript]').addEventListener('input', (e) => { seg.transcript = e.target.value; });
     list.appendChild(li);
   });
   host.appendChild(list);
+
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const autoBtn = document.createElement('button');
+  autoBtn.className = 'btn btn-ghost';
+  autoBtn.textContent = 'Auto-transcribe (beta)';
+  autoBtn.addEventListener('click', () => autoTranscribe(segments, autoBtn, host));
   const saveBtn = document.createElement('button');
   saveBtn.className = 'btn btn-primary';
   saveBtn.textContent = 'Save segments';
   saveBtn.addEventListener('click', () => saveReview(d, segments, source, originalName, saveBtn));
-  host.appendChild(saveBtn);
+  actions.appendChild(autoBtn);
+  actions.appendChild(saveBtn);
+  host.appendChild(actions);
+}
+
+// Fill transcripts with an in-browser Whisper draft; degrades to manual typing.
+async function autoTranscribe(segments, autoBtn, host) {
+  autoBtn.disabled = true;
+  autoBtn.textContent = 'Transcribing...';
+  setAddStatus('Loading the transcriber (first run downloads a small model)...');
+  const res = await transcribeSegments(segments, {
+    onUpdate: (seg) => {
+      const ta = host.querySelector(`[data-transcript][data-seg="${seg.index}"]`);
+      if (!ta) return;
+      if (ta.value.trim()) {
+        // User already typed here - keep their text as the source of truth.
+        seg.transcript = ta.value;
+        seg.transcriptSource = 'typed';
+      } else if (seg.transcript) {
+        ta.value = seg.transcript; // show the auto draft
+      }
+    },
+  });
+  autoBtn.disabled = false;
+  autoBtn.textContent = 'Auto-transcribe (beta)';
+  if (!res.ok) {
+    setAddStatus('Auto-transcription is not available on this device - please type the transcripts.', 'warn');
+  } else {
+    setAddStatus('Draft transcripts added. Check and fix them, then save.', 'ok');
+  }
 }
 
 async function saveReview(d, segments, source, originalName, saveBtn) {

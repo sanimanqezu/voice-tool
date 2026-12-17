@@ -32,7 +32,9 @@ and nothing GPU-related runs in the cloud.
 |----------|------|---------|
 | `VOICE_BACKEND_URL` | The backend base URL (same one the frontend uses) | `https://voice-tool-api-mqcs.onrender.com` |
 | `VOICE_ACCOUNT_TOKEN` | Your account token (the Colab token from the profile menu "Copy Colab token") | `vt_...` |
-| `SADTALKER_DIR` | Path to your SadTalker checkout | `C:\sadtalker` |
+| `AVATAR_ENGINE` | Opt in to the real SadTalker engine. **Leave unset** until you have benchmarked it - unset keeps the honest "unavailable" stub | `sadtalker` |
+| `SADTALKER_DIR` | Path to your SadTalker checkout (required when `AVATAR_ENGINE=sadtalker`) | `C:\sadtalker` |
+| `SADTALKER_PYTHON` | Optional: the Python that has SadTalker's deps, if not the one running the worker | `C:\sadtalker\venv\Scripts\python.exe` |
 | `PYTORCH_CUDA_ALLOC_CONF` | Keep OOM down on 4 GB | `max_split_size_mb:128` |
 
 Keep the token out of Git and out of any logs - treat it like a password. It is
@@ -71,10 +73,14 @@ $env:PYTORCH_CUDA_ALLOC_CONF = "max_split_size_mb:128"
 python local_service\avatar_worker.py   # run from the repo root, like launch.py
 ```
 
-The entrypoint already exists and runs today - while the engine is the NotReady
-stub it prints a clear "engine not available yet" line and exits cleanly (0),
-doing nothing. Once the real SadTalker engine is wired in (after the benchmark),
-the same command renders jobs.
+The entrypoint already exists and runs today. With `AVATAR_ENGINE` unset it
+prints a clear "engine not available yet" line and exits cleanly (0), doing
+nothing. **After you benchmark SadTalker**, set `AVATAR_ENGINE=sadtalker` and
+`SADTALKER_DIR`, and the same command renders jobs - the SadTalker engine code
+is already present (`local_service/sadtalker_engine.py`), off by default and
+unverified until your benchmark, so activating it is one env var, not a code
+change. If `SADTALKER_DIR` has no `inference.py`, the worker reports unavailable
+rather than failing jobs.
 
 Leave the window open while you use the Studio. The GPT-SoVITS voice service and
 this avatar worker can run on the same PC: the shared `GPU_LOCK` guarantees only

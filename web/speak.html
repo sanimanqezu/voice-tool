@@ -27,6 +27,7 @@
     <nav class="site-nav" aria-label="Primary">
       <a href="/">Booth</a>
       <a href="/speak" aria-current="page">Speak</a>
+      <a href="/avatar">Studio</a>
     </nav>
     <div class="profile">
       <button type="button" class="profile-btn" data-profile-btn aria-haspopup="true" aria-expanded="false" aria-controls="profile-menu-speak">
@@ -78,7 +79,10 @@
       <h2 id="out-title" class="train-sub">Result</h2>
       <canvas id="wave" class="wave" role="img" aria-label="Waveform of the spoken audio"></canvas>
       <audio id="player" controls aria-label="Spoken audio"></audio>
-      <p><a id="download" class="btn btn-ghost" download="my-script.wav" href="#">Download WAV</a></p>
+      <p>
+        <a id="download" class="btn btn-ghost" download="my-script.wav" href="#">Download WAV</a>
+        <a class="btn btn-quiet" href="/avatar">Make a talking video</a>
+      </p>
     </section>
 
     <section class="train-panel" aria-labelledby="lib-title" id="library-panel" hidden>

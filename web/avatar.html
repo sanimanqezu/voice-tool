@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e9edf1">
+  <title>Studio - Voice booth</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@500&family=Public+Sans:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="service-notice.css">
+</head>
+<body>
+  <header id="site-header" class="site-header" hidden>
+    <a class="brand" href="/" aria-label="Voice Booth home">
+      <svg class="brand-mark" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="8" fill="var(--action)"></rect>
+        <g fill="var(--action-ink)">
+          <rect x="7.6" y="11" width="2.4" height="6" rx="1.2"></rect>
+          <rect x="12.8" y="7.5" width="2.4" height="13" rx="1.2"></rect>
+          <rect x="18" y="12" width="2.4" height="4" rx="1.2"></rect>
+        </g>
+      </svg>
+      <span class="brand-word">Voice Booth</span>
+    </a>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="/">Booth</a>
+      <a href="/speak">Speak</a>
+      <a href="/avatar" aria-current="page">Studio</a>
+    </nav>
+    <div class="profile">
+      <button type="button" class="profile-btn" data-profile-btn aria-haspopup="true" aria-expanded="false" aria-controls="profile-menu-avatar">
+        <span class="avatar" data-avatar aria-hidden="true"></span>
+      </button>
+      <div class="profile-menu" id="profile-menu-avatar" data-profile-menu role="menu" hidden>
+        <p class="profile-name" data-name></p>
+        <p class="profile-detail" data-email></p>
+        <p class="profile-detail" data-phone hidden></p>
+        <button type="button" class="profile-item" data-copy-colab role="menuitem">Copy Colab token</button>
+        <button type="button" class="profile-signout" data-signout role="menuitem">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="booth train speak">
+    <header class="train-head">
+      <h1 class="title">Studio</h1>
+      <nav class="speak-nav" aria-label="Pages">
+        <a class="btn btn-quiet" href="/speak">Back to Speak</a>
+      </nav>
+    </header>
+
+    <p id="avatar-availability" class="notice notice-warn" role="status" hidden></p>
+
+    <section class="train-panel" aria-labelledby="portrait-title">
+      <h2 id="portrait-title" class="train-sub">1. Choose a face</h2>
+      <p class="speak-hint">Upload a clear, front-facing portrait photo (PNG or JPEG). Pick one of your saved faces below to use in the video.</p>
+      <div class="actions">
+        <label class="btn btn-ghost" for="portrait-file">Upload a portrait</label>
+        <input id="portrait-file" type="file" accept="image/png,image/jpeg" hidden>
+      </div>
+      <p id="portrait-msg" class="notice" role="status" aria-live="polite"></p>
+      <div id="portraits"></div>
+    </section>
+
+    <section class="train-panel" aria-labelledby="audio-title">
+      <h2 id="audio-title" class="train-sub">2. Choose the voice</h2>
+      <p class="speak-hint">Pick a clip your cloned voice has read, or upload your own WAV. Make new clips on the <a href="/speak">Speak</a> page.</p>
+      <div class="actions">
+        <label class="btn btn-ghost" for="audio-file">Upload a WAV</label>
+        <input id="audio-file" type="file" accept="audio/wav,audio/x-wav,audio/wave" hidden>
+      </div>
+      <p id="audio-msg" class="notice" role="status" aria-live="polite"></p>
+      <div id="audio-list"></div>
+    </section>
+
+    <section class="train-panel" aria-labelledby="make-title">
+      <h2 id="make-title" class="train-sub">3. Make the video</h2>
+      <p id="make-summary" class="speak-hint">Choose a face and a voice clip above, then generate.</p>
+      <div class="actions">
+        <button id="generate-btn" class="btn btn-primary" type="button" disabled>Generate talking video</button>
+      </div>
+      <p id="generate-msg" class="notice" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="train-panel" aria-labelledby="videos-title" id="videos-panel">
+      <h2 id="videos-title" class="train-sub">Your videos</h2>
+      <p class="speak-hint">Videos you have made, newest first. They live in your own storage.</p>
+      <div id="videos"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span class="footer-brand">Voice Booth</span>
+    <span class="footer-note">Talking videos are rendered on your own machine. See NOTICE.</span>
+    <span class="footer-copy">(c) 2026 Voice Booth</span>
+  </footer>
+
+  <script defer src="service-notice.js"></script>
+  <script type="module" src="avatar.js"></script>
+</body>
+</html>

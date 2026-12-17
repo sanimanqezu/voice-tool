@@ -3,6 +3,7 @@ import io
 import numpy as np
 import soundfile
 
+import audio
 from audio import check_quality, convert_clip, noise_floor_rms, normalize
 
 
@@ -120,3 +121,48 @@ def test_normalized_quiet_clip_clears_quality_floor():
     assert check_quality(x, 48000).hard_reject  # raw: too quiet
     y, _ = normalize(x)
     assert check_quality(y, 48000).ok  # normalized: accepted
+
+
+# --- Task 3: validate_training_wav ---
+
+
+def _wav(rate, seconds, channels=1):
+    n = int(rate * seconds)
+    data = np.zeros((n, channels), dtype=np.int16) if channels > 1 else np.zeros(n, dtype=np.int16)
+    buf = io.BytesIO()
+    soundfile.write(buf, data, rate, subtype="PCM_16", format="WAV")
+    return buf.getvalue()
+
+
+def mono_24k_pcm16_wav(seconds=3.0):
+    return _wav(24000, seconds, channels=1)
+
+
+def stereo_24k_wav():
+    return _wav(24000, 3.0, channels=2)
+
+
+def mono_48k_pcm16_wav():
+    return _wav(48000, 3.0, channels=1)
+
+
+def test_validate_accepts_mono_24k_pcm16():
+    v = audio.validate_training_wav(mono_24k_pcm16_wav(seconds=3.0))
+    assert v.ok and v.sample_rate == 24000 and v.channels == 1
+
+
+def test_validate_rejects_stereo():
+    assert audio.validate_training_wav(stereo_24k_wav()).ok is False
+
+
+def test_validate_rejects_wrong_rate():
+    assert audio.validate_training_wav(mono_48k_pcm16_wav()).ok is False
+
+
+def test_validate_rejects_non_wav_bytes():
+    v = audio.validate_training_wav(b"not audio at all")
+    assert v.ok is False and v.reason
+
+
+def test_validate_rejects_too_long():
+    assert audio.validate_training_wav(mono_24k_pcm16_wav(seconds=20.0), max_seconds=12.0).ok is False
